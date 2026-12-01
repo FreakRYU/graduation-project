@@ -113,8 +113,47 @@ def test_infographic_too_many_items():
 
 @needs_node
 def test_infographic_relations_not_counted_as_items():
-    nodes = "".join(f"    - id n{i}\n      label 단계{i}\n" for i in range(4))
-    rels = "".join(f"    - n{i} -> n{i + 1}\n" for i in range(3))
-    svg = render_figure("infographic", "infographic relation-dagre-flow-tb-badge-card\ndata\n"
+    nodes = "".join(f"    - id n{i}\n      label 단계{i}\n" for i in range(3))
+    rels = "".join(f"    - n{i} -> n{i + 1}\n" for i in range(2))
+    svg = render_figure("infographic", "infographic relation-dagre-flow-lr-badge-card\ndata\n"
                                        f"  nodes\n{nodes}  relations\n{rels}")
     assert "@font-face" in svg and "keep-all" in svg and "break-word;" not in svg.replace("overflow-wrap:break-word", "")
+
+
+# --- 그림 도구 기획 신호 ---
+from app.notes.signals import figure_signals  # noqa: E402
+
+
+def test_signals_recommend_code_for_asm_walkthrough():
+    md = ("- `disas main` 으로 확인\n- `mov rax, [rbp-8]` 로 주소 로드\n- `movzx eax, byte [rax]`\n"
+          "- `cmp al, 0x48` 비교 후 `jne fail`\n- `add rax, 1` 로 다음 바이트\n- `RAX`, `AL`, `EAX` 레지스터\n- `jmp` 반복")
+    s = figure_signals(md)
+    assert s.has_code and s.recommend == "code"
+
+
+def test_signals_recommend_typst_for_formulas():
+    md = "- 주파수: 시간 주기의 역수 (f = 1/T)\n- 각주파수: 오메가 = 2 * pi * f, 단위 rad/s"
+    assert figure_signals(md).recommend == "typst"
+
+
+def test_signals_none_for_notice():
+    s = figure_signals("- 중간고사는 10/26, 30분 필기\n- 출제 범위: GDB, 프롤로그/에필로그")
+    assert s.recommend is None and not s.has_code
+
+
+async def test_code_without_code_in_notes_falls_back(fake_llm):
+    # 기획자가 code 를 골라도 노트에 코드가 없으면 infographic 으로 바꿔 코드를 지어내지 않게 한다
+    seen = []
+    pipe = NotePipeline(fake_llm, NoteOptions(svg_enabled=True, figure_fix_rounds=0),
+                        render=lambda tool, src: seen.append(tool) or "<svg xmlns='http://www.w3.org/2000/svg'><text>x</text></svg>")
+    ctx = NoteContext(course="", lecture_title="", session_no=0, lines=[], pages=[], mapping=[])
+    await pipe.visualize(ctx, [{"ord": 1, "title": "시험 안내", "markdown": "- 중간고사 10/26\n- 30분 필기"}])
+    assert seen == ["infographic"]
+
+
+def test_typst_too_wide_is_rejected():
+    # 한 줄에 노드가 많으면 노트 폭으로 줄였을 때 글자가 깨알만 해진다
+    nodes = ", edge(\"-|>\"), ".join(f"node(({i},0), [단계 {i} 설명 글자])" for i in range(8))
+    with pytest.raises(FigureError) as e:
+        render_figure("typst", f"#diagram(node-stroke: 1pt, {nodes})")
+    assert "폭" in str(e.value)

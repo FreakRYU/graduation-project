@@ -26,6 +26,7 @@ from ..llm import LLM, LLMError, parse_json
 from ..mapping import pages_for_range
 from ..textproc import fmt_hms, parse_hms
 from . import prompts
+from .signals import figure_signals
 from .checks import (autofix_markdown, check_markdown, check_svg, fixed_sections, merge_short_tail,
                      repair_sections, strip_outer_fence, validate_sections)
 
@@ -278,15 +279,21 @@ class NotePipeline:
         async def one(sec: dict) -> dict:
             key = str(sec["ord"])
             md = sec["markdown"][:4000]
+            signals = figure_signals(md)
             async with sem:
                 try:
                     plan = parse_json(await self._chat(
-                        "figure_plan", prompts.FIGURE_PLAN_SYSTEM, f"구간 제목: {sec['title']}\n\n{md}", ctx,
-                        json_mode=True))
+                        "figure_plan", prompts.FIGURE_PLAN_SYSTEM,
+                        f"구간 제목: {sec['title']}\n\n[구간 신호]\n{signals.describe()}\n\n[구간 노트]\n{md}", ctx))
+                    # json_mode 는 쓰지 않는다: 무료 경로의 절반이 response_format 을 못 받아 한도가 빨리 찬다.
+                    # 프롬프트가 JSON 만 내게 하고, parse_json 이 앞뒤 설명·코드 블록을 걷어 낸다
                 except (ValueError, LLMError) as e:
                     self.meta["svg"][key] = f"error: {e}"
                     return sec
             tool = plan.get("tool") if isinstance(plan, dict) else None
+            if tool == "code" and not signals.has_code:
+                # 노트에 코드가 거의 없는데 code 를 고르면 코드를 지어낸다 (시험 안내에 GDB 예시 등)
+                tool = "infographic"
             if tool not in self.o.figure_tools:
                 self.meta["svg"][key] = "skipped" if tool in (None, "none") else f"skipped: tool {tool} disabled"
                 return sec
@@ -296,7 +303,7 @@ class NotePipeline:
                 async with sem:
                     try:
                         source = strip_outer_fence(await self._chat(
-                            "figure", prompts.FIGURE_SYSTEMS[tool], user, ctx, json_mode=(tool == "code")))
+                            "figure", prompts.FIGURE_SYSTEMS[tool], user, ctx))
                     except LLMError as e:
                         error = str(e)
                         break

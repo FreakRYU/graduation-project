@@ -39,12 +39,21 @@ async def main(lid: int) -> int:
     ctx = NoteContext(course="", lecture_title="", session_no=0, lines=[], pages=[], mapping=[])
     secs = await pipe.visualize(ctx, secs)
     print(json.dumps(pipe.meta["svg"], ensure_ascii=False))
+    if any("LLM call failed" in str(v) for v in pipe.meta["svg"].values()):
+        # 어느 공급자가 한도에 걸렸고 언제 풀리는지 바로 보여 준다
+        from llm_status import report
+        print(report())
     with db.conn() as c:
         for s in secs:
-            c.execute("UPDATE note_sections SET svg = %s WHERE lecture_id = %s AND ord = %s",
-                      (s.get("svg"), lid, s["ord"]))
+            status = pipe.meta["svg"].get(str(s["ord"]), "")
+            # 새로 그리다 실패(LLM 한도·렌더 오류)한 구간은 이전 그림을 그대로 둔다. 기획자가 그림 없음을 고른 구간만 지운다
+            if s.get("svg") or status == "skipped":
+                c.execute("UPDATE note_sections SET svg = %s WHERE lecture_id = %s AND ord = %s",
+                          (s.get("svg"), lid, s["ord"]))
+        kept = c.execute("SELECT title FROM note_sections WHERE lecture_id = %s AND svg IS NOT NULL",
+                         (lid,)).fetchall()
         c.execute("UPDATE lecture_notes SET full_md = %s WHERE lecture_id = %s",
-                  (place_figures(full_md, {s["title"] for s in secs if s.get("svg")}), lid))
+                  (place_figures(full_md, {t for (t,) in kept}), lid))
     return 0
 
 

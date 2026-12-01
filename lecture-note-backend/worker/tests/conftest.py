@@ -33,7 +33,8 @@ def note_handler(task: str, messages, json_mode: bool) -> str:
             {"start_line": first + 2 * third, "title": "브로드캐스트 주소"}]}, ensure_ascii=False)
     if task == "section":
         # 일부러 Notion 비호환 제목(####)을 넣어 검증·수정 단계를 태운다
-        return "#### 핵심\n교수자는 먼저 개념을 설명했다.\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+        return ("#### 핵심\n교수자는 먼저 개념을 설명했다.\n\n```python\nnet = ip & mask\nbc = net | ~mask\n```\n\n"
+                "| a | b |\n|---|---|\n| 1 | 2 |")
     if task == "fix":
         md = user.split("[노트]\n", 1)[1]
         return md.replace("#### ", "### ")

@@ -27,6 +27,8 @@ function normalize(src) {
 }
 
 // data 아래 필드 이름이 틀리면 AntV 는 아무것도 그리지 않고 10초 제한까지 기다린다. 미리 막고 이유를 돌려준다
+const WRAP = 'sequence-snake-steps-compact-card, list-grid-compact-card, list-grid-badge-card';
+const TALL = /-tb-|vertical|^list-column|^sequence-timeline|^sequence-roadmap|^hierarchy-tree-lr|^sequence-funnel|^sequence-pyramid/;
 const DATA_KEYS = new Set(['title', 'desc', 'items', 'lists', 'sequences', 'order', 'root', 'compares',
   'nodes', 'relations', 'values', 'illus', 'attributes']);
 const ITEM_KEY = { list: 'lists', sequence: 'sequences', hierarchy: 'root', compare: 'compares',
@@ -56,9 +58,9 @@ function checkDataKeys(src, template) {
     else if (/^ {4}- /.test(l) && key !== 'relations') top++;
   }
   if (template.startsWith('hierarchy') || template.startsWith('relation-network')) return top;
-  if (top > 7) throw new Error(`항목이 ${top}개라 너무 많음. 7개 이하로 묶거나 줄인다`);
+  if (top > 6) throw new Error(`항목이 ${top}개라 너무 많음. 6개 이하로 묶거나 줄인다`);
   const wide = /-lr-|row-horizontal|horizontal-arrow|sequence-steps-simple|sequence-timeline-simple/.test(template);
-  if (wide && top > 5) throw new Error(`${template} 은 가로로 늘어놓는 템플릿이라 항목 ${top}개는 너무 넓다. 5개 이하로 줄이거나 세로 템플릿(-tb-, sequence-snake-steps-compact-card)을 쓴다`);
+  if (wide && top > 5) throw new Error(`${template} 은 가로로 늘어놓는 템플릿이라 항목 ${top}개는 너무 넓다. 5개 이하로 줄이거나 두 줄로 나누는 템플릿(${WRAP})을 쓴다`);
   return top;
 }
 
@@ -75,7 +77,10 @@ try {
   }
   // 서버 렌더에서 레인·글자 배치가 깨지는 템플릿
   if (/^sequence-interaction|simple-circle-node$/.test(m[1]))
-    throw new Error(`${m[1]} 은 쓰지 않는다(글자가 깨지거나 라벨이 안 나온다). 관계·흐름은 relation-dagre-flow-tb-badge-card / relation-dagre-flow-lr-badge-card 로 그린다`);
+    throw new Error(`${m[1]} 은 쓰지 않는다(글자가 깨지거나 라벨이 안 나온다). 관계·흐름은 relation-dagre-flow-lr-badge-card 로 그린다`);
+  // 세로로 쌓이는 템플릿. 노트 그림은 가로로 뻗게 한다
+  if (TALL.test(m[1]))
+    throw new Error(`${m[1]} 은 세로로 쌓이는 템플릿이라 쓰지 않는다. 가로형을 쓴다: ${WRAP}, relation-dagre-flow-lr-badge-card, hierarchy-tree-curved-line-rounded-rect-node`);
   const items = checkDataKeys(src, m[1]);
   const origWarn = console.warn; console.warn = () => {};
   let svg;
@@ -97,9 +102,10 @@ try {
   const h = Number((svg.match(/<svg[^>]*\sheight="([\d.]+)"/) || [])[1]);
   const shown = h * Math.min(1, 720 / w);
   if (w > 880)
-    throw new Error(`그림 폭이 ${Math.round(w)}px 라 노트 폭(720px)으로 줄이면 글자가 너무 작다. 한 줄에 놓이는 항목을 4개 이하로 줄이거나 세로·지그재그 템플릿(relation-dagre-flow-tb-badge-card, sequence-snake-steps-compact-card, list-grid-compact-card)을 쓴다`);
-  if (shown > 1000)
-    throw new Error(`그림이 ${Math.round(w)}x${Math.round(h)} 으로 세로로 너무 길다. 항목을 5개 이하로 줄이거나 가로·지그재그 템플릿(relation-dagre-flow-lr-badge-card, sequence-snake-steps-compact-card, list-grid-compact-card)을 쓴다`);
+    throw new Error(`그림 폭이 ${Math.round(w)}px 라 노트 폭(720px)으로 줄이면 글자가 너무 작다. 한 줄에 놓이는 항목을 4개 이하로 줄이거나 두 줄로 나누는 템플릿(${WRAP})을 쓴다`);
+  // 가로로 뻗는 그림만 받는다: 높이가 폭보다 크면(조금 여유) 돌려보낸다
+  if (shown > 560 && h > w * 0.95)
+    throw new Error(`그림이 ${Math.round(w)}x${Math.round(h)} 으로 세로로 길다. 노트 그림은 가로로 뻗어야 한다. 항목을 줄이거나 가로형 템플릿(relation-dagre-flow-lr-badge-card, ${WRAP})을 쓴다`);
   const texts = (svg.match(/<span[^>]*>[^<]+<\/span>|<text[^>]*>[^<]+<\/text>/g) || []).length;
   if (texts < 2) throw new Error('그려진 글자가 거의 없음: data 블록의 필드 이름(lists/sequences/compares/root/nodes/values)이 템플릿과 맞는지 확인');
   // 템플릿에 따라 항목마다 label 이 있어야 글자가 나온다. 제목만 그려지고 항목은 점만 남는 경우를 막는다

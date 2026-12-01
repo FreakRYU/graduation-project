@@ -7,7 +7,6 @@ Carbon 은 웹 앱이라 서버에서 직접 부를 API 가 없고, carbon-now-c
 """
 from __future__ import annotations
 
-import json
 from html import escape
 
 from .base import FigureError
@@ -16,7 +15,7 @@ FONT = "'JetBrains Mono', Pretendard, Consolas, monospace"   # 글꼴은 fonts.e
 FS = 14.0
 LINE_H = 22.0
 PAD_X, PAD_TOP, PAD_BOTTOM = 24.0, 52.0, 22.0
-MAX_LINES = 28
+MAX_LINES = 16   # 그림이 세로로 길어지지 않게. 반복되는 줄은 한 번만 보이고 나머지는 주석으로 줄인다
 BG, FG = "#282c34", "#abb2bf"
 
 
@@ -33,9 +32,11 @@ def render_code(source: str) -> str:
     from pygments.styles import get_style_by_name
     from pygments.util import ClassNotFound
 
+    from ..llm import parse_json
+
     try:
-        spec = json.loads(source)
-        if not isinstance(spec, dict):
+        spec = parse_json(source)   # 앞뒤 설명문·코드 블록이 붙어 와도 JSON 을 꺼낸다
+        if not isinstance(spec, dict) or "code" not in spec:
             raise ValueError
     except ValueError:
         spec = {"code": source}

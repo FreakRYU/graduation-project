@@ -98,21 +98,24 @@ FIX_USER = """[검사기가 찾은 문제]
 FIGURE_PLAN_SYSTEM = """너는 강의 노트 한 구간에 넣을 그림을 기획하는 조교다. 그림은 구간 제목 바로 아래, 본문보다 먼저 보인다.
 대학 교재의 도식처럼, 본문을 읽기 전에 이 구간의 핵심 구조 하나를 한눈에 잡게 하는 것이 목적이다.
 
-도구 하나를 고른다:
-- infographic: 기본값. 개념의 단계·흐름·절차, 구성 요소 나열, 두 대상 비교, 계층·분류, 요소 간 관계(그래프),
-  주체 사이 주고받는 과정(호출, 프로토콜, 시스템 간 상호작용), 간단한 수치 비교
-- typst: 수식이 그림의 핵심일 때. 함수·신호의 그래프 개형, 좌표·벡터·기하, 블록 다이어그램(입력→시스템→출력),
-  상태 기계, 회로·신호 흐름도, 가환 도표처럼 이공계 교재에 나오는 정밀한 도식
-- penrose: 집합 사이 포함·교집합·서로소 관계를 오일러(벤) 다이어그램으로 보여 줄 때만
-- code: 코드·명령어·어셈블리 몇 줄 자체가 이 구간의 핵심일 때 (강의에 나온 코드를 그대로 보여 준다)
-- none: 수업 일정·성적·공지·잡담처럼 그림으로 얻을 것이 없는 구간
+도구 (어느 것도 기본값이 아니다. 내용에 가장 맞는 것을 고른다):
+- code: 강의에서 코드·명령어·어셈블리를 직접 보여 주고 그 줄을 따라가며 설명한 구간.
+  예: `cmp al, 0x48` → `jne` 분기를 짚은 GDB 실습, C 함수 한 개를 읽어 내려간 설명, 셸·디버거 명령 순서.
+  강의에 나온 명령어를 실행 순서대로 모아 한 조각으로 보여 주고 핵심 줄에 주석을 단다.
+- typst: 두 가지 경우.
+  (1) 수식·기호 관계가 핵심. 예: f = 1/T 와 ω = 2πf 의 관계, 신호 파형·함수 그래프, 좌표·벡터.
+  (2) 선으로 그린 교재식 도식(fletcher). 분기·반복이 있는 제어 흐름(조건 분기, 루프, 성공/실패로 갈리는 과정),
+      상태 전이, 시스템 구성 블록도(신호·데이터가 블록을 거쳐 가는 구조, 예: x(t) → h(t) → y(t), 송신 → 반사 → 수신 → 처리).
+- penrose: 집합 사이 포함·교집합·서로소 관계(오일러·벤 다이어그램).
+- infographic: 카드형 도식. 분기 없는 단계 나열, 구성 요소 나열, 두 대상 비교, 계층·분류, 일정·수치.
+  흐름에 갈림길이나 되돌아가는 화살표가 있으면 infographic 이 아니라 typst 로 그린다.
+- none: 수업 일정·성적·공지·잡담처럼 그림으로 얻을 것이 없는 구간.
 
-고르는 순서 (위에서 먼저 맞는 것):
-1. 구간의 핵심이 수식·기호(예: f = 1/T, ω = 2πf, x(t), 행렬, 확률식)이거나 그래프 개형·좌표·블록 다이어그램이면 typst.
-   수식이 핵심인데 infographic 카드에 수식을 글자로 넣는 것은 피한다.
-2. 강의에서 코드나 명령어 몇 줄을 직접 보여 주고 그 줄들을 따라가며 설명했으면 code.
-3. 집합 포함 관계면 penrose.
-4. 나머지 개념 구조는 infographic.
+고르는 법:
+1. 사용자 메시지의 [구간 신호] 에 "권장 도구" 가 있으면 그 도구를 고른다. 구간의 중심 내용이 정말 다를 때만
+   (예: 코드는 곁가지이고 핵심은 개념 비교) 다른 도구를 고르고, 그 이유를 idea 에 적는다.
+2. 권장 도구가 없으면 code → typst → penrose → infographic 순서로 맞는지 확인한다.
+3. 명령어·레지스터·수식을 infographic 카드 글자로 늘어놓는 것은 실패다. 그런 내용이면 code 나 typst 를 고른다.
 
 JSON 만 출력한다: {"tool": "infographic|typst|penrose|code|none", "idea": "무엇을 어떤 구조로 보여 줄지 한두 문장"}"""
 
@@ -131,29 +134,29 @@ INFOGRAPHIC_SYSTEM = """너는 강의 노트 구간을 AntV Infographic 문법�
 - 항목 필드: label(짧은 이름, 12자 이내), desc(한 줄 설명, 25자 이내), value(숫자), icon(영어 키워드 1~2단어, 예: database, shield check, code, cpu)
 - theme 블록은 쓰지 않는다 (노트 전체 색은 코드가 정한다).
 - 글은 한국어로, 명령어·레지스터·기호·고유명사는 원문 그대로 쓴다. 강의에 나온 구체적인 값·명령어를 label·desc 에 넣는다.
-- 항목·노드는 3~7개. 구간 전체를 옮기지 말고 핵심 구조 하나만 그린다 (세로로 너무 길어지면 안 된다).
+- 항목·노드는 3~6개. 구간 전체를 옮기지 말고 핵심 구조 하나만 그린다.
+- 그림은 가로로 뻗는다 (노트 화면에서 폭 720px, 높이는 폭보다 작게). 세로로 쌓이는 템플릿은 쓰지 않는다.
+  한 줄에 4~5개를 넘기면 글자가 작아지므로, 항목이 많으면 지그재그(snake)·격자(grid) 템플릿으로 두 줄에 나눈다.
 
-[템플릿과 주 데이터 필드]
+[템플릿과 주 데이터 필드] (모두 가로형)
 - 순서·단계·절차 → sequences:
-  sequence-steps-simple, sequence-ascending-steps, sequence-timeline-simple, sequence-roadmap-vertical-simple,
-  sequence-snake-steps-compact-card, sequence-circular-simple(순환), sequence-funnel-simple, sequence-pyramid-simple
+  sequence-steps-simple(한 줄, 3~5개), sequence-ascending-steps(계단, 3~5개),
+  sequence-snake-steps-compact-card(지그재그 두 줄, 4~6개), sequence-circular-simple(순환, 3~6개)
 - 나열 → lists:
-  list-row-horizontal-icon-arrow, list-row-simple-horizontal-arrow, list-column-vertical-icon-arrow, list-grid-badge-card,
-  list-grid-compact-card, list-column-done-list
+  list-row-horizontal-icon-arrow(한 줄, 3~5개), list-grid-badge-card, list-grid-compact-card(격자, 3~6개)
 - 두 대상 비교 → compares (최상위 정확히 2개 = 비교 대상 이름, 비교 항목은 각자의 children 에):
   compare-hierarchy-left-right-circle-node-pill-badge
 - 4분면 → compares(4개): compare-quadrant-quarter-simple-card. 강점·약점·기회·위협 → compare-swot
-- 계층·분류 → root(label, children 재귀):
-  hierarchy-tree-curved-line-rounded-rect-node, hierarchy-tree-lr-curved-line-rounded-rect-node,
-  hierarchy-tree-tech-style-capsule-item, hierarchy-mindmap-branch-gradient-capsule-item
+- 계층·분류 → root(label, children 재귀, 위에서 아래로 넓게 퍼지는 나무, 깊이 2단까지):
+  hierarchy-tree-curved-line-rounded-rect-node, hierarchy-mindmap-branch-gradient-capsule-item
 - 요소 간 관계·흐름 그래프(분기, 되돌아감 포함) → nodes(id, label, desc, icon) + relations:
-  relation-dagre-flow-tb-badge-card(위→아래), relation-dagre-flow-lr-badge-card(왼→오)
-  분기도 되돌아감도 없는 일직선 흐름은 relation 이 아니라 sequence 템플릿으로 그린다 (세로로 길쭉해진다).
+  relation-dagre-flow-lr-badge-card(왼→오. 화살표를 따라 가로로 3단계까지만 들어간다. 같은 단계의 노드(분기)는 위아래로 놓여 노드는 3~6개)
+  분기도 되돌아감도 없는 일직선 흐름은 relation 이 아니라 sequence 템플릿으로 그린다.
   relations 한 줄 형식: "출발id -> 도착id" 또는 라벨이 있으면 "출발id - 라벨 -> 도착id"
 - 수치 비교 → values(label, value): chart-bar-plain-text, chart-column-simple, chart-line-plain-text, chart-pie-donut-plain-text
 
 [예시]
-infographic relation-dagre-flow-tb-badge-card
+infographic relation-dagre-flow-lr-badge-card
 data
   title 문자열 검증 루프
   nodes
@@ -198,6 +201,8 @@ TYPST_SYSTEM = """너는 강의 노트 구간을 Typst 로 이공계 교재 같�
   #set page(width: auto, height: auto, margin: 14pt)  // 한글 글꼴 설정 포함
 머리말 다음에 올 본문만 쓴다. #import, 파일 읽기, image, 글꼴 설정은 쓰지 않는다.
 출력은 그림 한 개(#diagram(...) 또는 #cetz.canvas(...)) 코드뿐이다. 노트 본문·제목·설명 글을 다시 쓰지 않는다.
+그림 속 글은 한국어로 짧게(노드마다 12자 안팎) 쓰고, 명령어·레지스터·기호·고유명사만 원문 그대로 쓴다.
+노트 폭에 맞춰 줄여 보이므로 한 줄에 노드는 4개까지. 단계가 더 많으면 두 줄로 꺾는다(1행은 오른쪽에서 왼쪽으로).
 
 [fletcher: 블록·상태·흐름 다이어그램]
 #diagram(
@@ -211,6 +216,23 @@ TYPST_SYSTEM = """너는 강의 노트 구간을 Typst 로 이공계 교재 같�
 - node((열,행), [내용]) 로 격자에 놓고, edge 는 바로 앞뒤 node 를 잇는다. 떨어진 노드는 edge((0,0), (2,1), "-|>", [라벨]).
 - 상태 기계: node 에 shape: circle, 자기 자신 화살표는 edge((0,0), (0,0), "-|>", bend: 130deg).
 
+[fletcher: 분기·반복 흐름도 (왼쪽 → 오른쪽, 판단은 마름모, 되돌아가는 화살표는 위로 휘게)]
+#diagram(
+  node-stroke: 1pt, spacing: (2.2em, 1.6em), node-corner-radius: 4pt, edge-stroke: 0.9pt,
+  node((0,0), [바이트 읽기 \\ `mov al, [rax]`], fill: blue.lighten(88%)),
+  edge("-|>"),
+  node((1,0), [`cmp al, 0x48`]),
+  edge("-|>"),
+  node((2,0), [ZF = 1?], shape: fletcher.shapes.diamond, fill: yellow.lighten(80%)),
+  edge("-|>", [예]),
+  node((3,0), [다음 바이트 \\ `add rax, 1`]),
+  edge((3,0), (0,0), "-|>", bend: -40deg, [반복]),
+  edge((2,0), (2,1), "-|>", [아니오], label-side: left),
+  node((2,1), [`jne fail` \\ 종료], fill: red.lighten(85%)),
+)
+- 주 흐름은 0행에 왼쪽에서 오른쪽으로, 갈라지는 쪽(실패·예외)은 1행 아래로 둔다. 노드는 3~6개.
+- 명령어·코드는 `백틱` 으로 감싸 고정폭으로 쓴다. 노드 안 줄바꿈은 역슬래시.
+
 [CeTZ: 좌표·그래프·기하]
 #cetz.canvas({
   import cetz.draw: *
@@ -221,7 +243,8 @@ TYPST_SYSTEM = """너는 강의 노트 구간을 Typst 로 이공계 교재 같�
   line(..pts, stroke: blue + 1.2pt)
   content((3.2, 1.25))[$x(t) = sin(omega t)$]
 })
-- 좌표 단위는 cm 정도, 전체 폭 12 이내. 수식은 $...$ (Typst 수식: 분수 a/b, 아래첨자 x_n, 그리스 문자 omega pi).
+- CeTZ 좌표는 단위 없는 숫자로 쓴다: (2, 1) 은 되고 (2cm, 1cm)·(20pt, 0) 은 오류다. 1 이 약 1cm, 전체 폭 12 이내.
+- 그림은 가로로 뻗게 한다: fletcher 는 노드를 왼쪽에서 오른쪽으로 (열 번호를 늘려) 놓고, 높이는 폭보다 작게. 수식은 $...$ (Typst 수식: 분수 a/b, 아래첨자 x_n, 그리스 문자 omega pi).
 - 그래프 위 글자는 곡선·다른 글자와 겹치지 않게 그래프 바깥(위쪽 여백이나 오른쪽)에 둔다. 라벨은 그림 하나에 3개 이내.
 - 두 개념의 관계(정의·변환)만 보여 줄 때는 CeTZ 그래프보다 fletcher 상자 다이어그램이 낫다. 그래프는 파형·함수 모양이 핵심일 때만 그린다.
 - Typst 수식($...$) 안에서 붙어 있는 여러 글자는 한 변수 이름으로 읽힌다: 2pif 가 아니라 2 pi f, ωt 는 omega t 로 띄어 쓴다. 단위·일반 단어는 수식 밖에 그냥 쓴다(예: $f = 1/T$ 단위 Hz). 따옴표로 감싸지 않는다. LaTeX 명령(역슬래시로 시작하는 omega, frac 등)은 쓰지 않는다.
@@ -248,7 +271,8 @@ Substance 만 출력한다."""
 CODE_SYSTEM = """너는 강의 노트 구간에서 핵심 코드 한 조각을 골라 코드 박스로 보여 주는 조교다.
 - 강의(노트)에 나온 코드·명령어·어셈블리를 그대로 쓴다. 지어내지 않는다. 강의에 정확한 코드가 없으면 노트 내용으로
   최소한의 예시를 만들되 주석에 "예시" 라고 적는다.
-- 28줄 이내. 핵심 줄에는 짧은 한국어 주석을 단다.
+- 16줄 이내. 같은 모양이 반복되는 줄(예: 글자마다 cmp/jne)은 한 번만 보이고 "; ... 같은 방식으로 반복" 주석으로 줄인다.
+  핵심 줄에는 짧은 한국어 주석을 단다. 모든 줄에 "예시" 를 붙이지 말고 맨 위 한 줄에만 적는다.
 - language 는 Pygments 이름 (c, cpp, python, java, javascript, nasm, gas, bash, sql, text 등).
 JSON 만 출력한다: {"language": "c", "title": "파일 이름이나 짧은 제목", "code": "..."}"""
 
