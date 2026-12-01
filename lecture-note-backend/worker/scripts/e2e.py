@@ -37,10 +37,19 @@ def main() -> int:
     files = {"audio": (Path(args.audio).name, open(args.audio, "rb"))}
     if args.pdf:
         files["pdf"] = (Path(args.pdf).name, open(args.pdf, "rb"), "application/pdf")
-    r = c.post(f"/api/courses/{course['id']}/lectures", data={"sessionNo": "1", "title": args.title}, files=files)
+    # 작업 옵션(예: noteMode=single)이 있으면 업로드 때 자동 시작을 끄고 옵션을 붙여 작업을 따로 시작한다
+    options = dict(kv.split("=", 1) for kv in args.options.split(",") if kv)
+    data = {"sessionNo": "1", "title": args.title, "autoStart": "false" if options else "true"}
+    r = c.post(f"/api/courses/{course['id']}/lectures", data=data, files=files)
     r.raise_for_status()
     lecture = r.json()
-    job = lecture["latestJob"]
+    if options:
+        r = c.post(f"/api/lectures/{lecture['id']}/jobs", json=options)
+        r.raise_for_status()
+        job = r.json()
+        print("job options:", options)
+    else:
+        job = lecture["latestJob"]
     print("lecture:", lecture["id"], lecture["status"], "job:", job["id"], job["status"])
 
     t0 = time.time()
