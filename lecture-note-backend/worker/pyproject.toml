@@ -1,0 +1,31 @@
+[project]
+name = "lecture-note-worker"
+version = "0.1.0"
+description = "AI worker: STT, PDF, LLM note pipeline, slide mapping, RAG"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic-settings",
+    "psycopg[binary,pool]",
+    "pgvector",
+    "numpy",
+    "pymupdf",
+    "litellm",
+    "httpx",
+    "kiwipiepy",
+    "pyyaml",
+    "faster-whisper",
+]
+
+[project.optional-dependencies]
+# Windows/Linux 에서 faster-whisper 를 GPU 로 돌릴 때 (CUDA 12 + cuDNN 9)
+cuda = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"]
+# 로컬 BGE-M3 임베딩과 bge-reranker-v2-m3 (torch 포함, 용량 큼)
+bge = ["sentence-transformers"]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]

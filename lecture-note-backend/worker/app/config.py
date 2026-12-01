@@ -1,0 +1,79 @@
+"""워커 설정. 환경변수 또는 worker/.env 로 덮어쓴다."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+WORKER_DIR = Path(__file__).resolve().parent.parent
+
+# llm.yaml 의 os.environ/NAME 값(공급자 키 등)도 .env 에서 읽히도록 프로세스 환경에 올린다.
+# 이미 설정된 환경변수가 우선한다.
+load_dotenv(WORKER_DIR / ".env", override=False)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=WORKER_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "postgresql://lecturenote:lecturenote@127.0.0.1:5432/lecturenote"
+    # Spring 서버의 app.storage-root 와 같은 디렉터리
+    storage_root: Path = WORKER_DIR.parent / "data" / "storage"
+    server_url: str = "http://localhost:8080"
+    internal_token: str = "dev-internal-token"
+
+    # ---- 음성 전사 ----
+    # faster_whisper: 로컬에서 파일 전체를 한 번에 전사 (분할·병합 없음, 내장 VAD 필터)
+    # api: OpenAI 호환 /audio/transcriptions (Groq, freellmapi 등). 25MB 제한 때문에 압축·분할한다
+    # fake: 테스트용. <audio>.transcript.json 을 그대로 읽는다
+    stt_provider: Literal["faster_whisper", "api", "fake"] = "faster_whisper"
+    whisper_model: str = "large-v3-turbo"
+    whisper_device: Literal["auto", "cuda", "cpu"] = "auto"
+    whisper_compute_type: str = "auto"  # cuda → int8_float16, cpu → int8
+    whisper_language: str = "ko"
+    whisper_beam_size: int = 5
+    # 과목명·슬라이드 용어를 hotwords 로 넣을지. 3분 시험에서 고유명사는 일부 나아졌지만
+    # 첫 세그먼트가 길게 뭉치는 부작용이 있어 기본은 끄고, 용어 교정은 LLM 정리 단계에서 한다.
+    whisper_use_hotwords: bool = False
+    stt_api_base: str = "https://api.groq.com/openai/v1"
+    stt_api_key: str = ""
+    stt_api_model: str = "whisper-large-v3-turbo"
+    stt_api_max_mb: float = 24.0
+
+    # ---- LLM 게이트웨이 (LiteLLM Router) ----
+    llm_config: Path = WORKER_DIR / "llm.yaml"
+    llm_timeout_sec: float = 180.0
+
+    # ---- 임베딩 / 재순위 ----
+    # hash: 의존성 없는 개발용 임베딩, bge_m3: 로컬 BAAI/bge-m3, api: OpenAI 호환 /embeddings
+    embedder: Literal["hash", "bge_m3", "api"] = "hash"
+    embed_dim: int = 1024
+    embed_api_base: str = "http://localhost:3001/v1"
+    embed_api_key: str = ""
+    embed_api_model: str = "bge-m3"
+    reranker: Literal["none", "bge"] = "none"
+    rerank_abstain_threshold: float = 0.05  # bge 재순위 점수(시그모이드)가 이보다 낮으면 답변 보류
+
+    # ---- 파이프라인 ----
+    mapping_window_sec: float = 60.0
+    # pipeline: 5단계(시간대 분류 → 섹션별 정리 …), single: 수업 정리 프롬프트 원문으로 한 번에 생성
+    note_mode: Literal["pipeline", "single"] = "pipeline"
+    segment_min_sec: float = 180.0  # 40~60분 강의에 8~12개 섹션이 되도록
+    # 시간대 분류 시 한 번에 넣는 전사 길이. 빠른 모델(fast)의 짧은 컨텍스트에도 들어가게 약 1만 토큰 이하로 자르고 블록끼리 병렬 호출한다
+    segment_block_chars: int = 16000
+    section_concurrency: int = 4  # 섹션별 정리 동시 호출 수 (무료 티어 분당 한도를 고려)
+    max_fix_rounds: int = 3
+    svg_enabled: bool = True
+    vision_min_chars: int = 30  # 쪽 텍스트가 이보다 짧으면 그림·스캔 쪽으로 보고 비전 모델로 읽는다
+
+    # ---- RAG ----
+    rag_candidates: int = 30
+    rag_top_k: int = 6
+    chunk_chars: int = 900
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

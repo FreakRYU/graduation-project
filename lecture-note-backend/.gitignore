@@ -1,0 +1,7 @@
+data/
+worker/.venv/
+worker/.env
+**/__pycache__/
+.pytest_cache/
+server/build/
+server/.gradle/

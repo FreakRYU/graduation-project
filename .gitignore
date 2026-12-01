@@ -1,0 +1,27 @@
+# 외부 오픈소스 클론은 레포에 넣지 않는다 (README 의 설치 안내를 따른다)
+tools/freellmapi/
+tools/*.stale*
+tools/*.reg
+
+# 비밀값·로컬 설정
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 빌드·캐시·실행 산출물
+**/__pycache__/
+.pytest_cache/
+*.pyc
+node_modules/
+.venv/
+.gradle/
+build/
+data/
+
+# 녹음·영상 원본
+*.mp4
+*.m4a
+*.wav
+*.mp3

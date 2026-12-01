@@ -1,0 +1,23 @@
+# 개발용: PostgreSQL + pgvector 만 띄운다. 서버·워커는 로컬에서 실행 (워커는 GPU 를 쓰기 때문).
+#   docker compose up -d
+# freellmapi 를 같이 쓰려면 별도로 설치한다 (README 참고).
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    # Docker Desktop 이 다시 켜지면 DB 도 자동으로 다시 뜨게 한다
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lecturenote
+      POSTGRES_USER: lecturenote
+      POSTGRES_PASSWORD: lecturenote
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lecturenote -d lecturenote"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

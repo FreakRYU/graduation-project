@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: lecture-note-server
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/lecturenote}
+    username: ${DB_USER:lecturenote}
+    password: ${DB_PASSWORD:lecturenote}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  # 업로드 파일 저장 위치. AI 워커의 STORAGE_ROOT 와 같은 디렉터리를 가리켜야 한다.
+  storage-root: ${STORAGE_ROOT:../data/storage}
+  jwt:
+    # HS256 서명 키 (32바이트 이상). 운영에서는 반드시 환경변수로 바꾼다.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
+    ttl-hours: 24
+  worker:
+    base-url: ${WORKER_URL:http://localhost:8000}
+    # 서버 <-> 워커 내부 호출 공유 토큰
+    internal-token: ${INTERNAL_TOKEN:dev-internal-token}

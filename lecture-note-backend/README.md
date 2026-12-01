@@ -1,0 +1,114 @@
+# 강의 노트 백엔드 (Spring Boot 서버 + FastAPI AI 워커)
+
+중간보고서 4장 아키텍처의 백엔드 구현이다. 프론트(Next.js)와 Chainlit 챗 UI는 아직 포함하지 않았다.
+
+```
+클라이언트 ──JWT──▶ Spring Boot 서버 (8080) ──X-Internal-Token──▶ FastAPI AI 워커 (8000)
+                     │  사용자·과목·회차·작업 상태        ◀── 진행 상황 콜백 ──┘ │
+                     │  업로드 파일 저장                                      │ faster-whisper (GPU)
+                     ▼                                                        │ LiteLLM → freellmapi / 유료 API / 로컬
+                PostgreSQL + pgvector  ◀────────── 전사·노트·청크·벡터 ─────────┘
+```
+
+## 구성
+
+| 위치 | 내용 |
+|---|---|
+| `server/` | Spring Boot 4.2 (Java 25). 인증(JWT), 과목·회차 CRUD, 녹음·PDF 업로드, 작업 생성·상태, 노트·전사 조회, 질의응답 중계 |
+| `server/src/main/resources/db/migration/V1__init.sql` | 전체 DB 스키마 (Flyway). 워커 산출물 테이블과 `vector(1024)` HNSW 인덱스 포함 |
+| `worker/app/stt.py` | 전사. faster-whisper 로 파일 전체를 한 번에 처리 (분할·병합 없음, 내장 VAD 필터만) / OpenAI 호환 API / 테스트용 fake |
+| `worker/app/pdf.py` | PyMuPDF 쪽별 텍스트, 텍스트가 없는 쪽만 비전 모델로 읽기 |
+| `worker/app/mapping.py` | 전사–슬라이드 매핑: 1분 창 × 쪽 유사도 행렬 + 순서 제약 동적 계획법 |
+| `worker/app/notes/` | 노트 생성 5단계 파이프라인, 코드 검사기, 프롬프트 |
+| `worker/app/notes/lecture_note_prompt.md` | **수업 정리 프롬프트 원문** (여기만 고치면 파이프라인 전 단계에 반영) |
+| `worker/app/rag.py` | 청크 색인, 벡터 + 형태소 키워드 검색 → RRF → (선택) 재순위 → 근거 인용 답변 / 답변 보류 |
+| `worker/app/llm.py`, `worker/llm.yaml` | LLM 게이트웨이 (LiteLLM Router). 환경변수가 없는 공급자는 자동으로 빠진다 |
+
+## 수업 정리 프롬프트를 파이프라인에 적용한 방식
+
+| 프롬프트 규칙 | 적용 위치 |
+|---|---|
+| 머리말 (극도로 상세하게, 개념·예시·논리·용어·단계·비교) | 2단계 섹션별 정리의 시스템 프롬프트 |
+| 1. 시간대 병합 기준 | 1단계 시간대 분류 프롬프트. 슬라이드 첫 줄(제목) 목록을 함께 줘서 PDF 제목을 1차 기준으로 쓰게 함. 최소 섹션 길이 기본 180초 |
+| 2. 디테일 보존 | 2단계 |
+| 3. `## [HH:MM:SS ~ HH:MM:SS] 제목`, `###` 소제목, 섹션마다 `---` | 5단계에서 **코드가** 붙인다 (모델이 시각을 틀릴 수 없게). 3단계 검사기가 본문의 `#`·`##`·`---` 를 막는다 |
+| 3. "전체를 코드 블록 하나에 담기" | 채팅에서 복사하기 위한 규칙이라 시스템에서는 적용하지 않는다. 모델이 코드 블록으로 감싸 보내면 자동으로 벗긴다 |
+| 4. 표 안 `<br>` 금지 | 3단계 검사기 → LLM 수정, 실패 시 ` / ` 로 자동 치환 |
+| 5. LaTeX 금지, 볼드-괄호 규칙 | 3단계 검사기 → LLM 수정, 실패 시 `\uparrow`→`↑` 변환, `**크기(Size)**`→`**크기**(Size)` 자동 보정 |
+| 6. 문체 | 2단계 |
+
+`NOTE_MODE=single`(또는 작업 옵션 `{"noteMode":"single"}`)을 쓰면 프롬프트 원문 전체에 녹음 스크립트를 붙여 한 번에 생성한다. 손으로 Gemini에 넣던 방식과 같고, 결과를 `## [시간] 제목` 기준으로 다시 나눠 3~5단계(검사·시각화·요약·색인)를 똑같이 적용한다. 두 방식의 품질을 비교하는 실험에 쓸 수 있다.
+
+## 검증 결과 (2026-12-01, GTX 1660 SUPER 6GB)
+
+**Whisper (faster-whisper large-v3-turbo, int8_float16, VAD 필터, 파일 통째로 입력)**
+
+| 입력 | 처리 시간 | 비고 |
+|---|---|---|
+| 3분 클립 | 14초 (실시간의 12.7배) | 첫 실행 시 모델 다운로드 54초 |
+| 신호및시스템 OT 50.5분을 두 번 이어 붙인 **101분** 파일 | **6분 43초 (실시간의 15배)** | 세그먼트 1,130개 |
+
+- 타임스탬프가 자동으로 붙는다: 세그먼트마다 `시작~끝(초) + 문장`이 나온다.
+- 1시간을 넘어도 시각이 밀리지 않는다: 101분 파일의 뒤쪽 절반 시각을 앞쪽 절반 + 3,028.88초와 비교했더니 같은 문장 146쌍의 시작 시각 오차 중앙값 0.00초, 97.9%가 ±1초 이내였다. 앞뒤 절반 전사문 유사도는 0.972였다.
+- 과목명 오인식이 있었다 ("신호및시스템" → "신화시스템"). 과목명을 `hotwords`로 넣으면 "신호화시스템"으로 일부만 나아지고 첫 세그먼트가 25초로 뭉쳐서 기본값은 끈다(`WHISPER_USE_HOTWORDS`). 용어는 2단계 정리에서 PDF·과목명을 근거로 바로잡는다(프롬프트 규칙 6).
+
+**E2E** (3분 실제 강의 + 오리엔테이션 슬라이드 4쪽, LLM 은 가짜 OpenAI 호환 서버로 LiteLLM 경로 그대로)
+회원가입 → 업로드 → 전사(GPU) → 매핑 → 노트 5단계 → 색인 → 질의응답 인용 `1회차 00:00~02:59, 4쪽` 까지 34초에 통과했다.
+
+**단위 테스트**: `worker/tests` 23개 통과 (구간 검사·보정, 마크다운/LaTeX/볼드/`<br>` 검사·자동 보정, SVG 검사, DP 매핑, RRF, 인용·답변 보류, single 모드 분할, 게이트웨이 설정).
+
+## LLM: freellmapi 를 기본 경로로
+
+이 PC 에서 로컬 9B 모델은 무리라서(6GB VRAM), 기본 경로를 [freellmapi](https://github.com/tashfeenahmed/freellmapi)로 둔다.
+
+- MIT 라이선스. 무료 LLM 공급자 87곳을 OpenAI 호환 `/v1` 하나(`localhost:3001`)로 묶고, 429/5xx 가 나면 다음 모델로 넘어가며 키별 RPM·RPD 를 추적한다.
+- Windows 데스크톱 앱 또는 Docker 로 설치한다. 대시보드 Keys 화면에서 공급자 키(Gemini, Groq, OpenRouter 등)를 넣고 통합 키를 `FREELLMAPI_KEY` 에 넣는다.
+- `/v1/embeddings`, `/v1/audio/transcriptions` 도 있어 임베딩(`EMBEDDER=api`)과 전사(`STT_PROVIDER=api`)의 대안으로도 쓸 수 있다.
+- 한계: 개인 실험용 전제, SLA 없음, 좋은 모델부터 일일 한도가 차서 하루 후반에 품질이 떨어질 수 있음, 각 공급자 약관 준수는 사용자 책임. `llm.yaml` 은 단계별로 모델 등급을 나눈다: 시간대 분류·마크다운 수정·SVG 는 `auto:fast`(속도 우선), 섹션별 정리(병렬)·전체 요약·RAG 답변은 `auto:smart`(지능 순위 우선). 한쪽이 실패하면 다른 쪽 → paid → local 순서로 폴백하고, 외부 전송을 끈 작업(`allowExternalLlm=false`)은 local 그룹만 쓴다.
+- `llm.yaml` 의 `openai/auto:vision` 프로필 이름은 freellmapi 대시보드에서 만든 이미지 입력용 체인 이름과 맞춰야 한다.
+
+## 실행
+
+```powershell
+# 1) DB. Docker Desktop 은 tools\start-docker.ps1 로 켠다 (아래 참고)
+powershell -ExecutionPolicy Bypass -File ..\tools\start-docker.ps1
+docker compose up -d
+# Docker 가 안 되면 (pgvector 포함 Postgres 를 pip 로):
+worker\.venv\Scripts\python worker\scripts\dev_postgres.py    # 출력된 포트를 DB_URL/DATABASE_URL 에 넣는다
+
+# 2) 서버
+cd server; .\gradlew bootRun
+
+# 3) 워커
+cd worker
+python -m venv .venv; .venv\Scripts\pip install -e ".[cuda,dev]"
+copy .env.example .env    # FREELLMAPI_BASE/KEY 등 채우기
+.venv\Scripts\uvicorn app.main:app --port 8000
+
+# 4) 점검
+.venv\Scripts\python -m pytest
+.venv\Scripts\python scripts\e2e.py <녹음파일> <강의자료.pdf>
+.venv\Scripts\python scripts\stt_bench.py <녹음파일> out.jsonl     # 전사만 따로 측정
+```
+
+이 개발 PC(Windows Insider 26300)에서는 Docker 가 만든 유닉스 소켓 파일(`%LOCALAPPDATA%\Docker\run\*`, `docker-secrets-engine\engine.sock`)을 다음 실행 때 지우지 못해 Docker Desktop 이 "The file cannot be accessed by the system" 으로 멈춘다. `tools\start-docker.ps1` 은 시작 전에 그 폴더를 옆으로 옮기고 Docker 를 켠 뒤 엔진이 뜰 때까지 기다린다. Docker 에는 Windows "가상 머신 플랫폼" 기능과 `hypervisorlaunchtype auto` 도 필요하다. DB 주소는 `localhost` 대신 `127.0.0.1` 을 쓴다 (`localhost` 가 IPv6 로 먼저 풀리면 Docker 포트에서 연결이 멈춘다).
+
+`dev_postgres.py`(pgserver)로 띄운 DB 는 시간대 데이터가 없어서 서버를 `$env:JAVA_TOOL_OPTIONS="-Duser.timezone=GMT"` 로 실행해야 한다.
+
+## API 요약 (서버)
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| POST | `/api/auth/signup`, `/api/auth/login` | JWT 발급 |
+| GET/POST | `/api/courses` | 과목 목록·생성 |
+| POST | `/api/courses/{id}/lectures` | multipart: `sessionNo`, `title`, `audio`, `pdf?`, `autoStart`, `allowExternalLlm` |
+| GET | `/api/lectures/{id}` · `/note` · `/transcript` · `/jobs` | 회차, 노트(전체 + 섹션 + SVG), 전사, 작업 이력 |
+| POST | `/api/lectures/{id}/jobs` | 노트 재생성. 옵션 예: `{"noteMode":"single","sttProvider":"api","skipSvg":true}` |
+| GET | `/api/jobs/{id}` | 상태·단계·진행률 |
+| POST | `/api/courses/{id}/ask` | `{"question", "lectureIds?", "topK?"}` → 답변 + 인용(회차·시간·쪽) 또는 보류 |
+
+## 남은 일
+
+- 임베딩·재순위: 지금 기본값은 개발용 `hash` 다. E2E 에서 영어 슬라이드와 한국어 발화가 잘 안 맞았다(OT 첫 3분이 성적 정책 쪽으로 매핑됨). `pip install -e ".[bge]"` 후 `EMBEDDER=bge_m3`, `RERANKER=bge` 로 바꿔 매핑·검색 품질을 다시 재야 한다.
+- freellmapi 설치 후 실제 모델로 1시간 강의 노트를 생성해 pipeline 과 single 방식의 결과를 비교한다.
+- Chainlit 챗 UI 마운트, Notion MCP 저장, 프론트.
