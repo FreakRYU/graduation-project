@@ -53,9 +53,14 @@ class HashEmbedder:
 
 class BgeM3Embedder:
     def __init__(self, dim: int = 1024):
+        import torch
         from sentence_transformers import SentenceTransformer
 
-        self.model = SentenceTransformer("BAAI/bge-m3")
+        # GPU 가 있으면 fp16 으로 올린다 (6GB VRAM 에서 Whisper 와 같이 쓰기 위해, 약 1.1GB)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = SentenceTransformer("BAAI/bge-m3", device=device)
+        if device == "cuda":
+            self.model.half()
         self.dim = self.model.get_sentence_embedding_dimension()
         if self.dim != dim:
             raise ValueError(f"bge-m3 dim {self.dim} != embed_dim {dim}")
