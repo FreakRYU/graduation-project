@@ -56,7 +56,9 @@ class BgeM3Embedder:
         import torch
         from sentence_transformers import SentenceTransformer
 
-        # GPU 가 있으면 fp16 으로 올린다 (6GB VRAM 에서 Whisper 와 같이 쓰기 위해, 약 1.1GB)
+        # GPU 가 있으면 fp16 으로 올린다 (6GB VRAM 에서 Whisper·재순위 모델과 같이 쓰기 위해, 약 1.1GB).
+        # GTX 16xx 에서는 fp16 이 fp32 보다 5배 느리지만(청크 100개 34초 vs 7초) 색인은 회차당 한 번이고
+        # 질문 1개 임베딩은 0.03초 수준이라, 속도보다 VRAM 을 아낀다
         device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = SentenceTransformer("BAAI/bge-m3", device=device)
         if device == "cuda":
@@ -111,15 +113,21 @@ class NoReranker:
 
 class BgeReranker:
     def __init__(self):
+        import torch
         from sentence_transformers import CrossEncoder
 
-        self.model = CrossEncoder("BAAI/bge-reranker-v2-m3", max_length=1024)
+        # fp32 로 둔다. GTX 16xx 처럼 텐서 코어가 없는 GPU 에서는 fp16 이 오히려 5배 느렸다
+        # (후보 10개 재순위: fp32 1.1초, fp16 5.5초). 질문마다 도는 단계라 속도를 우선한다
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = CrossEncoder("BAAI/bge-reranker-v2-m3", max_length=512, device=device)
 
     def score(self, query: str, docs: list[str]) -> list[float] | None:
-        import math
+        import torch
 
-        raw = self.model.predict([(query, d) for d in docs])
-        return [1 / (1 + math.exp(-float(x))) for x in raw]  # 0..1 로 맞춘다
+        # 로짓을 받아 직접 sigmoid 를 씌운다. sentence-transformers 버전에 따라 predict 가 이미 sigmoid 를
+        # 씌워 주기도 해서, 그대로 한 번 더 씌우면 모든 점수가 0.5 근처로 뭉개져 답변 보류가 동작하지 않는다
+        raw = self.model.predict([(query, d) for d in docs], activation_fn=torch.nn.Identity(), batch_size=16)
+        return [float(torch.sigmoid(torch.tensor(float(x)))) for x in raw]
 
 
 @lru_cache(maxsize=1)

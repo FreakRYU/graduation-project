@@ -54,7 +54,9 @@ class Settings(BaseSettings):
     embed_api_key: str = ""
     embed_api_model: str = "bge-m3"
     reranker: Literal["none", "bge"] = "none"
-    rerank_abstain_threshold: float = 0.05  # bge 재순위 점수(시그모이드)가 이보다 낮으면 답변 보류
+    # bge 재순위 점수(시그모이드)가 이보다 낮으면 답변 보류. OT 강의 측정: 무관한 질문 최대 0.0015,
+    # 관련 질문은 대부분 0.02 이상이었다 (0.05 로 두면 관련 질문 10개 중 3개를 보류했다)
+    rerank_abstain_threshold: float = 0.01
 
     # ---- 파이프라인 ----
     mapping_window_sec: float = 60.0
@@ -69,7 +71,7 @@ class Settings(BaseSettings):
     vision_min_chars: int = 30  # 쪽 텍스트가 이보다 짧으면 그림·스캔 쪽으로 보고 비전 모델로 읽는다
 
     # ---- RAG ----
-    rag_candidates: int = 30
+    rag_candidates: int = 15  # 재순위할 후보 수. 30 → 15 로 줄여도 OT 질문 10개 정확도는 같았다
     rag_top_k: int = 6
     chunk_chars: int = 900
 
