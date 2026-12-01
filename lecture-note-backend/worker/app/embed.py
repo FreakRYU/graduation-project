@@ -60,9 +60,10 @@ class BgeM3Embedder:
         # GTX 16xx 에서는 fp16 이 fp32 보다 5배 느리지만(청크 100개 34초 vs 7초) 색인은 회차당 한 번이고
         # 질문 1개 임베딩은 0.03초 수준이라, 속도보다 VRAM 을 아낀다
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = SentenceTransformer("BAAI/bge-m3", device=device)
-        if device == "cuda":
-            self.model.half()
+        # fp32 로 GPU 에 올린 뒤 half() 하면 순간적으로 2.2GB 가 필요해 Whisper 와 함께 있을 때 OOM 이 난다.
+        # 처음부터 fp16 으로 읽는다
+        kwargs = {"torch_dtype": torch.float16} if device == "cuda" else {}
+        self.model = SentenceTransformer("BAAI/bge-m3", device=device, model_kwargs=kwargs)
         self.dim = self.model.get_sentence_embedding_dimension()
         if self.dim != dim:
             raise ValueError(f"bge-m3 dim {self.dim} != embed_dim {dim}")
