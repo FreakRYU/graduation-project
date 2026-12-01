@@ -259,8 +259,15 @@ def autofix_markdown(md: str, *, section_body: bool = False) -> str:
 _FORBIDDEN_TAGS = {"script", "foreignObject", "iframe", "object", "embed"}
 
 
-def check_svg(svg: str, max_bytes: int = 60_000) -> list[str]:
+_FOREIGN_OK = {"span", "div", "p", "br", "b", "strong", "i", "em", "code"}
+
+
+def check_svg(svg: str, max_bytes: int = 60_000, trusted_renderer: bool = False) -> list[str]:
+    """그림 도구가 만든 SVG 의 안전 검사. trusted_renderer 이면 AntV Infographic 처럼 글자를
+    <foreignObject> 안 HTML 로 넣는 경우를 허용하되, 그 안에는 글자용 요소만 있어야 한다."""
     errors = []
+    if trusted_renderer:
+        max_bytes = 600_000   # 글꼴 경로(Typst)·아이콘이 들어가 커진다
     if len(svg.encode()) > max_bytes:
         errors.append("SVG 가 너무 큼")
     try:
@@ -275,12 +282,16 @@ def check_svg(svg: str, max_bytes: int = 60_000) -> list[str]:
         errors.append("그릴 요소가 없음")
     for el in root.iter():
         tag = el.tag.split("}")[-1]
-        if tag in _FORBIDDEN_TAGS:
+        if tag == "foreignObject" and trusted_renderer:
+            bad = {c.tag.split("}")[-1] for c in el.iter()} - _FOREIGN_OK - {"foreignObject"}
+            if bad:
+                errors.append(f"foreignObject 안에 허용하지 않는 요소 {sorted(bad)[:3]}")
+        elif tag in _FORBIDDEN_TAGS:
             errors.append(f"금지된 요소 <{tag}>")
         for k, v in el.attrib.items():
             key = k.split("}")[-1]
             if key.startswith("on"):
                 errors.append(f"이벤트 속성 {key} 금지")
-            if key == "href" and not v.startswith("#"):
+            if key == "href" and not v.startswith("#") and not (trusted_renderer and v.startswith("data:image/")):
                 errors.append("외부 링크 금지")
     return errors

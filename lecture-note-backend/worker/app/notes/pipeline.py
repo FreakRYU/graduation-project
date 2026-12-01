@@ -4,7 +4,7 @@ mode="pipeline" (기본, 5단계)
   1 시간대 분류 : 줄 번호 전사본 + 슬라이드 제목 → LLM 이 섹션 시작 줄 번호·제목을 JSON 으로 → 코드 검사, 실패 시 재요청
   2 구간별 정리 : 섹션 전사 + 매핑된 쪽 텍스트 → 섹션 노트 (병렬)
   3 검증·수정   : 코드가 Notion 호환·수업 정리 규칙(표 <br>, LaTeX, 볼드) 검사 → LLM 은 오류 부분만 수정 (최대 3회)
-  4 시각화      : 그림이 도움이 되는 섹션만 SVG 생성 → 코드 검사 통과한 것만 넣는다
+  4 시각화      : 구간마다 그림 도구(AntV Infographic·Typst·Penrose·코드 박스)를 고르고 그 문법으로 그린다
   5 합치기      : '## [HH:MM:SS ~ HH:MM:SS] 제목' + 본문 + '---' 를 코드로 병합, 전체 요약만 LLM
 
 mode="single"
@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..figures import TOOLS as FIGURE_TOOLS
+from ..figures import FigureError, render_figure
 from ..llm import LLM, LLMError, parse_json
 from ..mapping import pages_for_range
 from ..textproc import fmt_hms, parse_hms
@@ -51,6 +53,9 @@ class NoteOptions:
     concurrency: int = 4
     max_fix_rounds: int = 3
     svg_enabled: bool = True
+    figure_tools: tuple[str, ...] = FIGURE_TOOLS   # 쓸 그림 도구 (app/figures)
+    figure_fix_rounds: int = 3                   # 도구 오류를 LLM 에 돌려줘 고치는 횟수
+    figure_icons: bool = True                    # AntV 아이콘 (키워드가 아이콘 검색 서비스로 나감)
     segment_retries: int = 2
 
 
@@ -129,8 +134,10 @@ def split_single_output(md: str, lines: list[dict]) -> list[dict]:
 
 
 class NotePipeline:
-    def __init__(self, llm: LLM, opts: NoteOptions | None = None, on_stage: StageFn | None = None):
+    def __init__(self, llm: LLM, opts: NoteOptions | None = None, on_stage: StageFn | None = None,
+                 render: Callable[[str, str], str] | None = None):
         self.llm = llm
+        self.render_figure = render or render_figure
         self.o = opts or NoteOptions()
         self.on_stage = on_stage or (lambda stage, p: None)
         self.meta: dict = {"mode": self.o.mode, "segment_attempts": 0, "fix_rounds": {}, "svg": {},
@@ -260,30 +267,56 @@ class NotePipeline:
 
     # ------------------------------------------------------------ 4
     async def visualize(self, ctx: NoteContext, secs: list[dict]) -> list[dict]:
+        """구간마다 그림 도구 하나를 고르고(기획), 그 도구의 문법으로 원본을 쓰게 한 뒤 도구가 SVG 로 그린다.
+        도구가 오류를 내면 오류 메시지를 돌려줘 원본을 고치게 한다 (최대 figure_fix_rounds 회)."""
         if not self.o.svg_enabled:
             return secs
         sem = asyncio.Semaphore(self.o.concurrency)
         self.on_stage("visualize", 0.0)
+        self.meta.setdefault("figures", {})
 
         async def one(sec: dict) -> dict:
             key = str(sec["ord"])
+            md = sec["markdown"][:4000]
             async with sem:
                 try:
-                    out = await self._chat("svg", prompts.SVG_SYSTEM,
-                                           f"섹션 제목: {sec['title']}\n\n{sec['markdown'][:4000]}", ctx, json_mode=True)
-                    data = parse_json(out)
+                    plan = parse_json(await self._chat(
+                        "figure_plan", prompts.FIGURE_PLAN_SYSTEM, f"구간 제목: {sec['title']}\n\n{md}", ctx,
+                        json_mode=True))
                 except (ValueError, LLMError) as e:
                     self.meta["svg"][key] = f"error: {e}"
                     return sec
-            if not isinstance(data, dict) or not data.get("need") or not data.get("svg"):
-                self.meta["svg"][key] = "skipped"
+            tool = plan.get("tool") if isinstance(plan, dict) else None
+            if tool not in self.o.figure_tools:
+                self.meta["svg"][key] = "skipped" if tool in (None, "none") else f"skipped: tool {tool} disabled"
                 return sec
-            errors = check_svg(data["svg"])
-            if errors:
-                self.meta["svg"][key] = f"rejected: {errors[:3]}"
-                return sec
-            self.meta["svg"][key] = "ok"
-            return {**sec, "svg": data["svg"]}
+            base = prompts.FIGURE_USER.format(title=sec["title"], idea=plan.get("idea", ""), markdown=md)
+            user, source, error = base, "", ""
+            for attempt in range(1 + self.o.figure_fix_rounds):
+                async with sem:
+                    try:
+                        source = strip_outer_fence(await self._chat(
+                            "figure", prompts.FIGURE_SYSTEMS[tool], user, ctx, json_mode=(tool == "code")))
+                    except LLMError as e:
+                        error = str(e)
+                        break
+                if tool == "infographic" and (ctx.local_only or not self.o.figure_icons):
+                    # 아이콘 키워드는 AntV 아이콘 검색 서비스로 나가므로, 외부 전송을 끈 강의에서는 뺀다
+                    source = re.sub(r"^\s*icon\s.*\n?", "", source, flags=re.M)
+                try:
+                    svg = await asyncio.to_thread(self.render_figure, tool, source)
+                    errors = check_svg(svg, trusted_renderer=True)
+                    if errors:
+                        raise FigureError(f"SVG 검사 실패: {errors[:3]}")
+                except FigureError as e:
+                    error = str(e)
+                    user = base + "\n\n" + prompts.FIGURE_FIX_USER.format(source=source[:6000], error=error)
+                    continue
+                self.meta["svg"][key] = f"ok: {tool}" + (f" (고침 {attempt}회)" if attempt else "")
+                self.meta["figures"][key] = {"tool": tool, "idea": plan.get("idea", ""), "source": source}
+                return {**sec, "svg": svg}
+            self.meta["svg"][key] = f"failed: {tool}: {error[:300]}"
+            return sec
 
         out = list(await asyncio.gather(*(one(s) for s in secs)))
         self.on_stage("visualize", 1.0)
@@ -302,10 +335,11 @@ class NotePipeline:
         parts = [f"# {ctx.session_no}회차 {ctx.lecture_title}", "", "## 전체 요약", "", summary, "", "---", ""]
         for s in secs:
             # 수업 정리 규칙 3: '## [HH:MM:SS ~ HH:MM:SS] 제목', 섹션 끝마다 '---'
-            parts += [f"## [{fmt_hms(s['start_sec'])} ~ {fmt_hms(s['end_sec'])}] {s['title']}", "", s["markdown"], ""]
+            parts += [f"## [{fmt_hms(s['start_sec'])} ~ {fmt_hms(s['end_sec'])}] {s['title']}", ""]
+            # 그림은 시간대 제목 바로 아래에 둔다: 본문을 읽기 전에 구간 전체 구조를 먼저 보게 한다
             if s.get("svg"):
                 parts += ["*(그림: 웹 화면에서 표시)*", ""]
-            parts += ["---", ""]
+            parts += [s["markdown"], "", "---", ""]
         self.on_stage("merge", 1.0)
         return summary, "\n".join(parts).strip() + "\n"
 

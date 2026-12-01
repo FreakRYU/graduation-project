@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     section_concurrency: int = 4  # 섹션별 정리 동시 호출 수 (무료 티어 분당 한도를 고려)
     max_fix_rounds: int = 3
     svg_enabled: bool = True
+    # 섹션 그림 도구 (쉼표 구분): infographic(AntV), typst(CeTZ·fletcher), penrose(집합), code(코드 박스)
+    figure_tools: str = "infographic,typst,penrose,code"
+    # AntV 아이콘: 영어 키워드가 AntV 아이콘 검색 서비스(weavefox.cn)로 나간다. 외부 전송을 끈 강의는 항상 뺀다
+    figure_icons: bool = True
     vision_min_chars: int = 30  # 쪽 텍스트가 이보다 짧으면 그림·스캔 쪽으로 보고 비전 모델로 읽는다
 
     # ---- RAG ----

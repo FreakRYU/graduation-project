@@ -37,9 +37,11 @@ def note_handler(task: str, messages, json_mode: bool) -> str:
     if task == "fix":
         md = user.split("[노트]\n", 1)[1]
         return md.replace("#### ", "### ")
-    if task == "svg":
-        return json.dumps({"need": True, "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40">'
-                                                '<rect x="1" y="1" width="98" height="38"/></svg>'})
+    if task == "figure_plan":
+        return json.dumps({"tool": "code", "idea": "AND 연산 코드"}, ensure_ascii=False)
+    if task == "figure":
+        return json.dumps({"language": "python", "title": "subnet.py",
+                           "code": "net = ip & mask  # 네트워크 주소"}, ensure_ascii=False)
     if task == "summary":
         return "- 서브넷 마스크와 AND 연산\n- 브로드캐스트 주소"
     if task == "answer":

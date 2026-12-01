@@ -28,7 +28,7 @@ async def test_pipeline_end_to_end(fake_llm):
     assert all(s.get("svg") for s in res.sections)
     assert res.meta["fix_rounds"]["1"]["rounds"] == 1
     assert res.full_md.startswith("# 3회차 서브네팅")
-    assert "## [00:00:00 ~ 00:06:40] 서브넷 마스크" in res.full_md
+    assert "## [00:00:00 ~ 00:06:40] 서브넷 마스크\n\n*(그림: 웹 화면에서 표시)*\n\n" in res.full_md  # 그림은 제목 바로 아래
     assert {"segment", "sections", "verify", "visualize", "merge"} <= set(stages)
     tasks = [t for t, _ in fake_llm.calls]
     assert tasks.count("section") == 3 and tasks.count("summary") == 1

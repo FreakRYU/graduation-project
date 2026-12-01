@@ -56,7 +56,8 @@ tasks:
   segment: fast          # 1 시간대 분류 (전사 전체를 보고 경계만 정함 → 빠른 모델로 충분)
   section: smart         # 2 섹션별 정리 (섹션마다 병렬 호출, 품질이 가장 중요)
   fix: fast              # 3 검증·수정 (지적된 문법만 고침)
-  svg: fast              # 4 시각화
+  figure_plan: smart     # 4 시각화: 구간마다 그림 도구 고르기 (fast 는 거의 항상 기본값만 골랐다)
+  figure: smart          # 4 시각화: 고른 도구의 문법(AntV·Typst·Penrose·코드) 쓰기
   summary: smart         # 5 전체 요약
   answer: smart          # RAG 답변
   vision: vision

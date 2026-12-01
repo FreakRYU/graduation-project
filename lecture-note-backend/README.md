@@ -89,7 +89,9 @@ hash 는 강사 소개 구간을 3쪽(과목 정보)으로, 슬라이드가 없�
 
 GPU 메모리: Whisper + BGE-M3(fp16) + 재순위(fp32)를 한 프로세스에 올려 5.6GB / 6GB. GTX 16xx 는 텐서 코어가 없어 fp16 이 fp32 보다 약 5배 느렸다. 그래서 질문마다 도는 재순위는 fp32, 회차당 한 번 도는 색인용 임베딩은 VRAM 을 아끼려고 fp16 으로 둔다.
 
-**단위 테스트**: `worker/tests` 24개 통과 (구간 검사·보정, 마크다운/LaTeX/볼드/`<br>` 검사·자동 보정, SVG 검사, DP 매핑, RRF, 인용·답변 보류, single 모드 분할, 게이트웨이 설정).
+**섹션 그림(4단계)**: 시간대마다 그림 하나를 시간대 제목 바로 아래에 둔다. LLM 이 좌표를 직접 찍지 않고, 구간마다 그릴 도구를 하나 고른 뒤 그 도구의 문법만 쓴다. 도구: AntV Infographic(대부분의 개념 도식. 흐름·단계·비교·계층·분류), Typst + CeTZ/fletcher(수식·파형·블록 다이어그램), Penrose(집합 관계), Carbon 모양 코드 박스(CS 강의에서 줄 단위로 설명한 코드. Carbon 웹은 코드를 외부로 보내므로 Pygments 로 같은 모양을 직접 그린다). 렌더러가 오류를 내면 오류 문장을 LLM 에 돌려줘 고치게 한다(최대 3회). AntV 쪽은 렌더 전에 data 필드 이름·항목 수를 검사하고(틀리면 AntV 가 10초 제한까지 멈춘다), 렌더 뒤 노트 폭 720px 기준으로 너무 넓거나(글자 10px 미만) 길면, 또는 항목 글자가 그려지지 않으면 돌려보낸다. 글꼴은 Pretendard(코드는 JetBrains Mono, 둘 다 SIL OFL)를 그림에 쓰인 글자만 부분 글꼴(woff2)로 SVG 안에 넣어 보는 PC 와 상관없이 같게 보이고, AntV 의 글자 폭 측정도 같은 Pretendard 폭 표를 써서 쓸데없는 줄바꿈을 없앴다. 한국어는 어절 단위로만 줄을 바꾼다. 설치: `cd worker/render; npm install; ../.venv/Scripts/python make_font_metrics.py` (폭 표 `render/fonts/*.mjs` 생성). AntV 아이콘 키워드는 외부 검색 서비스(weavefox.cn)로 나가므로 외부 전송을 끈 작업에서는 아이콘을 빼고, `FIGURE_ICONS=false` 로 항상 끌 수 있다. 사용할 도구는 `FIGURE_TOOLS` 로 고른다. 웹 노트 페이지에서 움직이는 그림(Motion Canvas)은 웹 서비스 단계의 과제로 남겼다. 이미 만든 노트는 `scripts/redraw_svg.py <lecture_id>` 로 그림만 다시 그린다.
+
+**단위 테스트**: `worker/tests` 32개 통과 (구간 검사·보정, 마크다운/LaTeX/볼드/`<br>` 검사·자동 보정, SVG 검사, 그림 도구 검사(코드 박스, AntV 필드·항목 수, 오류 되먹임), DP 매핑, RRF, 인용·답변 보류, single 모드 분할, 게이트웨이 설정).
 
 ## LLM: freellmapi 를 기본 경로로
 
@@ -98,7 +100,7 @@ GPU 메모리: Whisper + BGE-M3(fp16) + 재순위(fp32)를 한 프로세스에 �
 - MIT 라이선스. 무료 LLM 공급자 87곳을 OpenAI 호환 `/v1` 하나(`localhost:3001`)로 묶고, 429/5xx 가 나면 다음 모델로 넘어가며 키별 RPM·RPD 를 추적한다.
 - Windows 데스크톱 앱 또는 Docker 로 설치한다. 대시보드 Keys 화면에서 공급자 키(Gemini, Groq, OpenRouter 등)를 넣고 통합 키를 `FREELLMAPI_KEY` 에 넣는다.
 - `/v1/embeddings`, `/v1/audio/transcriptions` 도 있어 임베딩(`EMBEDDER=api`)과 전사(`STT_PROVIDER=api`)의 대안으로도 쓸 수 있다.
-- 한계: 개인 실험용 전제, SLA 없음, 좋은 모델부터 일일 한도가 차서 하루 후반에 품질이 떨어질 수 있음, 각 공급자 약관 준수는 사용자 책임. `llm.yaml` 은 단계별로 모델 등급을 나눈다: 시간대 분류·마크다운 수정·SVG 는 `auto:fast`(속도 우선), 섹션별 정리(병렬)·전체 요약·RAG 답변은 `auto:smart`(지능 순위 우선). 한쪽이 실패하면 다른 쪽 → paid → local 순서로 폴백하고, 외부 전송을 끈 작업(`allowExternalLlm=false`)은 local 그룹만 쓴다.
+- 한계: 개인 실험용 전제, SLA 없음, 좋은 모델부터 일일 한도가 차서 하루 후반에 품질이 떨어질 수 있음, 각 공급자 약관 준수는 사용자 책임. `llm.yaml` 은 단계별로 모델 등급을 나눈다: 시간대 분류·마크다운 수정은 `auto:fast`(속도 우선), 섹션별 정리(병렬)·전체 요약·그림 기획과 그림 원본 작성·RAG 답변은 `auto:smart`(지능 순위 우선). 한쪽이 실패하면 다른 쪽 → paid → local 순서로 폴백하고, 외부 전송을 끈 작업(`allowExternalLlm=false`)은 local 그룹만 쓴다.
 - `llm.yaml` 의 `openai/auto:vision` 프로필 이름은 freellmapi 대시보드에서 만든 이미지 입력용 체인 이름과 맞춰야 한다.
 
 ## 실행

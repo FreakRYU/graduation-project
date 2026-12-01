@@ -16,6 +16,11 @@ dependencies = [
     "kiwipiepy",
     "pyyaml",
     "faster-whisper",
+    # 섹션 그림: Typst 컴파일러, 코드 박스 구문 강조, 그림에 넣는 부분 글꼴(woff2)
+    "typst",
+    "pygments",
+    "fonttools",
+    "brotli",
 ]
 
 [project.optional-dependencies]

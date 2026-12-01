@@ -135,7 +135,9 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
         # 5) 노트 5단계
         pipe = NotePipeline(llm, NoteOptions(mode=opts.get("noteMode", s.note_mode), min_section_sec=s.segment_min_sec, block_chars=s.segment_block_chars,
                                              concurrency=s.section_concurrency, max_fix_rounds=s.max_fix_rounds,
-                                             svg_enabled=s.svg_enabled and not opts.get("skipSvg", False)),
+                                             svg_enabled=s.svg_enabled and not opts.get("skipSvg", False),
+                                             figure_tools=tuple(t.strip() for t in s.figure_tools.split(",") if t.strip()),
+                                             figure_icons=s.figure_icons),
                             on_stage=stage_cb)
         ctx = NoteContext(course=course, lecture_title=req.title, session_no=req.sessionNo, lines=lines,
                           pages=pages, mapping=mapping, local_only=local_only)

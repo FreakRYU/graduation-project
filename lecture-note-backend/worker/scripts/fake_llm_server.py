@@ -33,10 +33,11 @@ def respond(system: str, user: str) -> tuple[str, str]:
         return "segment", json.dumps({"sections": secs}, ensure_ascii=False)
     if "마크다운 교정기" in system:
         return "fix", user.split("[노트]\n", 1)[1]
-    if "SVG" in system:
-        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60"><rect x="5" y="5" width="190" '
-               'height="50" fill="none" stroke="black"/><text x="20" y="35">온라인 → 오프라인</text></svg>')
-        return "svg", json.dumps({"need": True, "svg": svg}, ensure_ascii=False)
+    if "그림을 기획하는 조교" in system:
+        return "figure_plan", json.dumps({"tool": "code", "idea": "수업 운영 방식을 코드 박스로"}, ensure_ascii=False)
+    if "코드 박스로 보여 주는 조교" in system:
+        return "figure", json.dumps({"language": "python", "title": "예시", "code": "mode = 'online'  # 예시"},
+                                    ensure_ascii=False)
     if "요약하는 조교" in system:
         return "summary", "- 신호및시스템 온라인 분반 운영 방식 소개함\n- 다음 시간 전에 확인할 것: 강의계획서"
     if "복습 도우미" in system:

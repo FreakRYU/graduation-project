@@ -4,7 +4,7 @@
 
 lecture_id 를 빼면 가장 최근에 만든 노트를 쓴다. 마크다운은 Python markdown 으로 미리 HTML 로 바꿔
 스크립트 없이도 열리게 하고,
-`*(그림: 웹 화면에서 표시)*` 자리에 해당 섹션의 SVG 를 넣는다.
+해당 섹션의 SVG 를 시간대 제목 바로 아래에 넣는다 (`*(그림: 웹 화면에서 표시)*` 자리 표시는 지운다).
 SVG 는 LLM 이 만든 것이라 <img src="data:..."> 로 넣어 스크립트가 실행되지 않게 한다.
 """
 import argparse
@@ -45,7 +45,7 @@ PAGE = """<!doctype html>
   code {{ background:var(--line); padding:1px 5px; border-radius:4px; }}
   figure {{ margin:20px 0; padding:16px; background:#fff; border:1px solid var(--line); border-radius:10px; }}
   /* LLM 이 만든 SVG 는 width/height 없이 viewBox 만 있는 경우가 많아, 그대로 두면 300px 로 작게 그려진다 */
-  figure img {{ display:block; width:100%; max-width:720px; height:auto; margin:0 auto; }}
+  figure img {{ display:block; width:auto; max-width:100%; height:auto; margin:0 auto; }}  /* 작은 그림을 늘리지 않는다 */
   figcaption {{ color:#57534e; font-size:.85rem; text-align:center; margin-top:8px; }}
 </style></head>
 <body><main>{body}</main></body></html>
@@ -93,15 +93,20 @@ def main() -> int:
     title = full_md.splitlines()[0].lstrip("# ").strip() if full_md else f"노트 {lid}"
     out = Path(args.out or Path(__file__).resolve().parents[2] / "samples" / f"note_{lid}.html")
     out.parent.mkdir(parents=True, exist_ok=True)
-    parts = full_md.split(PLACEHOLDER)
-    chunks = []
-    for i, part in enumerate(parts):
-        chunks.append(part)
-        if i < len(parts) - 1 and i < len(figs):
-            f = figs[i]
-            chunks.append(f'\n\n<figure><img alt="{f["title"]} 그림" src="{f["src"]}">'
-                          f'<figcaption>그림: {f["title"]}</figcaption></figure>\n\n')
-    body = markdown.markdown(_normalize_lists("".join(chunks)), extensions=["tables", "sane_lists"])
+    # 그림은 시간대 제목(## [..] 제목) 바로 아래에 넣는다. 예전 노트처럼 자리 표시가 섹션 끝에 있어도
+    # 자리 표시는 지우고 제목으로 섹션을 찾아 넣으므로 같은 배치가 된다
+    by_title = {html.unescape(f["title"]): f for f in figs}
+    lines = []
+    for line in full_md.replace(PLACEHOLDER, "").splitlines():
+        lines.append(line)
+        m = re.match(r"^## \[[^\]]+\]\s*(.+?)\s*$", line)
+        f = by_title.pop(m.group(1), None) if m else None
+        if f:
+            lines += ["", f'<figure><img alt="{f["title"]} 그림" src="{f["src"]}">'
+                          f'<figcaption>그림: {f["title"]}</figcaption></figure>', ""]
+    if by_title:
+        print(f"경고: 제목을 찾지 못한 그림 {len(by_title)}개: {list(by_title)}")
+    body = markdown.markdown(_normalize_lists("\n".join(lines)), extensions=["tables", "sane_lists"])
     out.write_text(PAGE.format(title=html.escape(title), body=body), encoding="utf-8")
     print(out)
     return 0

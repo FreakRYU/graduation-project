@@ -5,3 +5,4 @@ worker/.env
 .pytest_cache/
 server/build/
 server/.gradle/
+worker/render/fonts/
