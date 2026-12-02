@@ -155,8 +155,8 @@ copy .env.example .env    # FREELLMAPI_BASE/KEY 등 채우기
 | POST | `/api/lectures/{id}/jobs` | 노트 재생성. 옵션 예: `{"figureMode":"both","noteMode":"single","sttProvider":"api"}` |
 | GET | `/public/lectures/{id}/slides/{쪽}.jpg?sig=` · `/figures/{구간}.svg?sig=` | 서명된 이미지 (로그인 불필요) |
 | GET/PUT/DELETE | `/api/integrations` · `/canvas` · `/notion` | 연동 목록·연결(`{baseUrl, token}` / `{token, parentPage}`)·해제 |
-| GET | `/api/lms/canvas/courses` · `/courses/{canvasId}/pdfs` | Canvas 수강 과목, 과목의 PDF(출처: module·announcement·discussion·files) |
-| POST | `/api/lectures/{id}/pdf/canvas` | `{"fileId"}`: Canvas 파일을 받아 회차 강의자료로 |
+| GET | `/api/lms/canvas/courses` · `/courses/{canvasId}/materials` | Canvas 수강 과목, 과목의 강의자료 PDF·PPT·PPTX (출처: module·announcement·discussion·board·files. LearningX 주차학습·게시판 포함) |
+| POST | `/api/lectures/{id}/pdf/canvas` | `{"ref"}`: 목록의 자료를 받아 회차 강의자료로. PPT·PPTX 는 LibreOffice(`app.office.soffice`)로 PDF 변환 |
 | GET | `/api/lectures/{id}/export/markdown` | `target=velog`(기본)·`markdown`, `slides`, `figures`, `download=true` 면 .md 파일 |
 | POST | `/api/lectures/{id}/export/notion` | `{"parentPage?", "slides?", "figures?"}` → `{pageId, url, blocks, images}` |
 | GET | `/api/jobs/{id}` | 상태·단계·진행률 |
