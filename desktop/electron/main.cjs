@@ -1,0 +1,597 @@
+// 다시노트 데스크톱 껍데기. 화면은 dist/(또는 개발 중에는 Vite 주소)를 띄우고,
+// OS 가 필요한 일(사양 확인, 키 암호화 저장, 외부 서비스 확인, 브라우저 열기)만 여기서 한다.
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const crypto = require("node:crypto");
+const { execFile } = require("node:child_process");
+const { Downloader } = require("./downloads.cjs");
+const { Services } = require("./services.cjs");
+const { Processor } = require("./processor.cjs");
+
+const DEV_URL = process.env.DASI_DEV_URL;
+
+function dataFile(name) {
+  return path.join(app.getPath("userData"), name);
+}
+
+async function readJson(name, fallback) {
+  try {
+    return JSON.parse(await fs.readFile(dataFile(name), "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJson(name, value) {
+  await fs.mkdir(app.getPath("userData"), { recursive: true });
+  const file = dataFile(name);
+  await fs.writeFile(`${file}.tmp`, JSON.stringify(value, null, 2), "utf8");
+  await fs.rename(`${file}.tmp`, file);
+}
+
+// ---------- 키 저장: Windows 사용자 계정으로 암호화(DPAPI). 화면에는 끝 4자리만 돌려준다 ----------
+async function saveSecret(name, value) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error("이 PC에서 키를 암호화해 저장할 수 없어요.");
+  }
+  const all = await readJson("secrets.json", {});
+  all[name] = safeStorage.encryptString(value).toString("base64");
+  await writeJson("secrets.json", all);
+  return value.slice(-4);
+}
+
+async function loadSecret(name) {
+  const all = await readJson("secrets.json", {});
+  if (!all[name]) return "";
+  return safeStorage.decryptString(Buffer.from(all[name], "base64"));
+}
+
+async function removeSecret(name) {
+  const all = await readJson("secrets.json", {});
+  delete all[name];
+  await writeJson("secrets.json", all);
+}
+
+// ---------- 외부 확인 공통 ----------
+async function call(url, init = {}) {
+  try {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+    const type = res.headers.get("content-type") || "";
+    const body = type.includes("json") ? await res.json().catch(() => null) : null;
+    return { status: res.status, body, json: type.includes("json") };
+  } catch (e) {
+    return { status: 0, body: null, json: false, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+function fail(message) {
+  return { ok: false, message };
+}
+
+function commonFailure(r, what) {
+  if (r.status === 0) return fail("인터넷 연결을 확인해 주세요. 응답이 오지 않았어요.");
+  if (r.status === 401 || r.status === 403) return fail(`${what}가 맞지 않아요. 복사할 때 앞뒤가 빠지지 않았는지 확인해 주세요.`);
+  return fail(`확인하지 못했어요 (응답 ${r.status}). 잠시 뒤 다시 해 주세요.`);
+}
+
+// ---------- AI 키 확인 ----------
+const aiChecks = {
+  gemini: (key) => call(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(key)}`),
+  groq: (key) => call("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` } }),
+  openrouter: (key) => call("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${key}` } }),
+  openai: (key) => call("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${key}` } }),
+  anthropic: (key) =>
+    call("https://api.anthropic.com/v1/models", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } }),
+};
+
+async function verifyAi(provider, key) {
+  key = String(key || "").trim();
+  const check = aiChecks[provider];
+  if (!check) return fail("모르는 공급자예요.");
+  if (key.length < 10) return fail("키가 너무 짧아요. 전체를 복사해 붙여 넣어 주세요.");
+  const r = await check(key);
+  // Gemini 는 잘못된 키에 400 을 준다
+  if (r.status === 400 && provider === "gemini") return fail("키가 맞지 않아요. 복사할 때 앞뒤가 빠지지 않았는지 확인해 주세요.");
+  if (r.status === 429) {
+    const last4 = await saveSecret(`ai.${provider}`, key);
+    return { ok: true, last4, message: "키는 맞아요. 지금은 사용량 한도가 차 있어서 풀리면 쓰여요." };
+  }
+  if (r.status < 200 || r.status >= 300) return commonFailure(r, "키");
+  const last4 = await saveSecret(`ai.${provider}`, key);
+  return { ok: true, last4, message: "연결됐어요." };
+}
+
+async function verifyFreellm(url, key) {
+  let base = String(url || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(base)) base = `http://${base}`;
+  base = base.replace(/\/v1$/, "");
+  const r = await call(`${base}/v1/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
+  if (r.status === 0) return fail("그 주소에서 freellmapi가 응답하지 않아요. 켜져 있는지, 주소가 맞는지 확인해 주세요.");
+  if (r.status >= 200 && r.status < 300 && r.json) {
+    const count = Array.isArray(r.body?.data) ? r.body.data.length : 0;
+    const last4 = key ? await saveSecret("ai.freellmapi", String(key).trim()) : "";
+    return { ok: true, last4, base, message: `연결됐어요. 쓸 수 있는 모델 ${count}개를 찾았어요.` };
+  }
+  return commonFailure(r, "통합 키");
+}
+
+// ---------- Canvas LMS ----------
+function canvasBase(input) {
+  let s = String(input || "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//.test(s)) s = `https://${s}`;
+  try {
+    const u = new URL(s);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return "";
+  }
+}
+
+async function verifyCanvas(input, token) {
+  const base = canvasBase(input);
+  token = String(token || "").trim();
+  if (!base) return fail("학교 LMS 주소를 확인해 주세요. 예: e-campus.khu.ac.kr");
+  if (token.length < 10) return fail("토큰이 너무 짧아요. 전체를 복사해 붙여 넣어 주세요.");
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const me = await call(`${base}/api/v1/users/self`, auth);
+  if (me.status === 0) return fail("그 주소에 연결하지 못했어요. 주소와 인터넷 연결을 확인해 주세요.");
+  if (me.status === 401) return fail("토큰이 맞지 않거나 만료됐어요. Canvas에서 새로 만들어 주세요.");
+  if (me.status === 403) return fail("학교에서 학생 토큰 사용을 막아 둔 것 같아요. 강의자료 PDF는 직접 올려도 돼요.");
+  if (!me.json || !me.body || !me.body.id) return fail("이 주소는 Canvas LMS가 아닌 것 같아요.");
+  const list = await call(`${base}/api/v1/courses?enrollment_state=active&per_page=100`, auth);
+  const courses = Array.isArray(list.body)
+    ? list.body.filter((c) => c && c.id && c.name).map((c) => ({ id: String(c.id), name: String(c.name) }))
+    : [];
+  const last4 = await saveSecret("lms.canvas", token);
+  return { ok: true, last4, base, user: String(me.body.name || me.body.short_name || ""), courses };
+}
+
+// ---------- 노션 ----------
+function notionPageId(link) {
+  const m = String(link || "").replace(/-/g, "").match(/([0-9a-f]{32})(?:[?#]|$)/i);
+  return m ? m[1] : "";
+}
+
+function notionTitle(page) {
+  const props = page && page.properties ? Object.values(page.properties) : [];
+  const t = props.find((p) => p && p.type === "title");
+  return t && Array.isArray(t.title) ? t.title.map((x) => x.plain_text).join("") : "";
+}
+
+async function verifyNotion(token, link) {
+  token = String(token || "").trim();
+  const id = notionPageId(link);
+  if (token.length < 10) return fail("통합 토큰이 너무 짧아요. 전체를 복사해 붙여 넣어 주세요.");
+  if (!id) return fail("페이지 링크에서 페이지를 찾지 못했어요. 노션에서 '링크 복사'한 주소를 그대로 붙여 넣어 주세요.");
+  const headers = { headers: { Authorization: `Bearer ${token}`, "Notion-Version": "2022-06-28" } };
+  const me = await call("https://api.notion.com/v1/users/me", headers);
+  if (me.status !== 200) return commonFailure(me, "통합 토큰");
+  const page = await call(`https://api.notion.com/v1/pages/${id}`, headers);
+  if (page.status === 404)
+    return fail("토큰은 맞는데 그 페이지에 통합이 초대되지 않았어요. 페이지 오른쪽 위 … → 연결에서 통합을 추가해 주세요.");
+  if (page.status !== 200) return commonFailure(page, "통합 토큰");
+  const last4 = await saveSecret("export.notion", token);
+  return { ok: true, last4, pageId: id, title: notionTitle(page.body) || "제목 없는 페이지" };
+}
+
+// ---------- PC 사양 ----------
+function run(file, args) {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: 8000, windowsHide: true }, (err, stdout) => resolve(err ? "" : String(stdout)));
+  });
+}
+
+// CUDA 12 를 쓰려면 Windows 드라이버 527.41 이상
+const MIN_DRIVER = 527.41;
+
+async function detectHardware() {
+  let gpu = null;
+  const smi = await run("nvidia-smi", ["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"]);
+  const line = smi.split(/\r?\n/).find((l) => l.trim());
+  if (line) {
+    const [name, mem, driver] = line.split(",").map((s) => s.trim());
+    gpu = { name, vramMB: Number(mem) || 0, driver, nvidia: true, driverOk: parseFloat(driver) >= MIN_DRIVER };
+  }
+  let others = [];
+  if (!gpu && process.platform === "win32") {
+    const out = await run("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+    ]);
+    others = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const nv = others.find((n) => /nvidia/i.test(n));
+    if (nv) gpu = { name: nv, vramMB: 0, driver: "", nvidia: true, driverOk: false };
+  }
+  let disk = { freeGB: 0, path: app.getPath("userData") };
+  try {
+    const st = await fs.statfs(app.getPath("userData"));
+    disk.freeGB = Math.round(((st.bavail * st.bsize) / 1024 ** 3) * 10) / 10;
+  } catch {}
+  const cpus = os.cpus();
+  return {
+    gpu,
+    others,
+    cpu: { model: (cpus[0] && cpus[0].model.trim()) || "알 수 없음", cores: cpus.length },
+    ramGB: Math.round(os.totalmem() / 1024 ** 3),
+    disk,
+  };
+}
+
+// ---------- 창 ----------
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 900,
+    minHeight: 640,
+    backgroundColor: "#08080a",
+    title: "다시노트",
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#08080a", symbolColor: "#c4c4cc", height: 44 },
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.once("ready-to-show", () => win.show());
+  // 화면 안의 링크는 앱 안에서 열지 않고 기본 브라우저로
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!(DEV_URL && url.startsWith(DEV_URL))) e.preventDefault();
+  });
+  // 개발 확인용: DASI_SHOT=파일경로 로 실행하면 첫 화면과 사양 확인 결과를 남기고 닫는다
+  if (process.env.DASI_SHOT) {
+    win.webContents.once("did-finish-load", async () => {
+      await new Promise((r) => setTimeout(r, 2500));
+      const img = await win.webContents.capturePage();
+      await fs.writeFile(process.env.DASI_SHOT, img.toPNG());
+      console.log("[dasi] hardware", JSON.stringify(await detectHardware()));
+      console.log("[dasi] encryption", safeStorage.isEncryptionAvailable());
+      const dl = await getDownloader().status();
+      console.log("[dasi] downloads", dl.dir, dl.items.map((x) => `${x.id}:${x.state}`).join(" "), "free", dl.free, "need", dl.need);
+      app.quit();
+    });
+  }
+  if (DEV_URL) win.loadURL(DEV_URL);
+  else win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+}
+
+ipcMain.handle("setup:get", () => readJson("setup.json", {}));
+ipcMain.handle("setup:save", async (_e, patch) => {
+  const cur = await readJson("setup.json", {});
+  const next = { ...cur, ...patch, savedAt: new Date().toISOString() };
+  await writeJson("setup.json", next);
+  // 설정을 마쳤거나, 마친 뒤 워커에 넘기는 값이 바뀌면 워커를 다시 띄운다
+  const key = (x) => JSON.stringify([!!x.finished, x.stt, x.ai?.mode, x.ai?.free, x.ai?.existing]);
+  if (next.finished && key(cur) !== key(next)) scheduleWorker();
+  return next;
+});
+ipcMain.handle("courses:get", () => readJson("courses.json", []));
+ipcMain.handle("courses:save", async (_e, list) => {
+  if (!Array.isArray(list)) return;
+  await writeJson("courses.json", list);
+});
+ipcMain.handle("hw:detect", () => detectHardware());
+ipcMain.handle("ai:verify", (_e, provider, key) => verifyAi(provider, key));
+ipcMain.handle("ai:freellm", (_e, url, key) => verifyFreellm(url, key));
+ipcMain.handle("lms:canvas", (_e, base, token) => verifyCanvas(base, token));
+ipcMain.handle("export:notion", (_e, token, link) => verifyNotion(token, link));
+ipcMain.handle("secret:has", async (_e, name) => {
+  const v = await loadSecret(name).catch(() => "");
+  return v ? v.slice(-4) : "";
+});
+ipcMain.handle("secret:remove", (_e, name) => removeSecret(name));
+ipcMain.handle("open:url", (_e, url) => {
+  if (typeof url === "string" && /^https:\/\//.test(url)) return shell.openExternal(url);
+});
+
+// ---------- 강의 회차: 녹음·강의자료를 앱 폴더로 복사해 둔다 ----------
+const AUDIO_EXT = ["mp3", "m4a", "wav", "aac", "flac", "ogg", "opus", "webm", "mp4", "mov", "wma"];
+const MATERIAL_EXT = ["pdf", "ppt", "pptx"];
+const lectureDir = (id) => path.join(app.getPath("userData"), "storage", "lectures", id);
+const extOf = (name) => path.extname(String(name)).slice(1).toLowerCase();
+
+async function freeAt(dir) {
+  try {
+    const s = await fs.statfs(dir);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+
+async function createLecture(input) {
+  const i = input || {};
+  const n = Number(i.sessionNo);
+  if (typeof i.courseId !== "string" || !Number.isInteger(n) || n < 1 || n > 99) return fail("회차 정보를 다시 확인해 주세요.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(i.date))) return fail("수업한 날을 다시 골라 주세요.");
+  const title = String(i.title || `${n}회차`).trim().slice(0, 80);
+  const audioPath = i.audio?.path;
+  if (!audioPath || !path.isAbsolute(audioPath) || !AUDIO_EXT.includes(extOf(audioPath))) return fail("녹음 파일을 다시 골라 주세요.");
+  const matPath = i.material?.path;
+  if (matPath && (!path.isAbsolute(matPath) || !MATERIAL_EXT.includes(extOf(matPath)))) return fail("강의자료를 다시 골라 주세요.");
+
+  const list = await readJson("lectures.json", []);
+  if (list.some((l) => l.courseId === i.courseId && l.sessionNo === n)) return fail(`${n}회차는 이미 있어요. 다른 번호를 넣어 주세요.`);
+
+  let aStat, mStat;
+  try {
+    aStat = await fs.stat(audioPath);
+    if (matPath) mStat = await fs.stat(matPath);
+  } catch {
+    return fail("고른 파일을 열 수 없어요. 옮겨졌거나 지워졌는지 확인해 주세요.");
+  }
+  const root = path.join(app.getPath("userData"), "storage");
+  await fs.mkdir(root, { recursive: true });
+  // 복사할 양 + 작업 여유(16kHz 변환본·슬라이드 그림 등) 1GB
+  const need = aStat.size + (mStat?.size ?? 0) + 1024 ** 3;
+  const free = await freeAt(root);
+  if (free != null && free < need) {
+    const gb = ((need - free) / 1024 ** 3).toFixed(1);
+    return fail(`저장 공간이 ${gb} GB 모자라요. C: 드라이브에서 필요 없는 파일을 정리한 뒤 다시 올려 주세요.`);
+  }
+
+  const id = crypto.randomUUID();
+  const dir = lectureDir(id);
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    const audioDest = path.join(dir, `audio.${extOf(audioPath)}`);
+    await fs.copyFile(audioPath, audioDest);
+    let material;
+    if (matPath) {
+      const dest = path.join(dir, `material.${extOf(matPath)}`);
+      await fs.copyFile(matPath, dest);
+      material = { name: path.basename(matPath), size: mStat.size, path: dest, kind: extOf(matPath) === "pdf" ? "pdf" : "ppt" };
+    }
+    const sec = Number(i.audio.seconds);
+    const lecture = {
+      id,
+      courseId: i.courseId,
+      sessionNo: n,
+      title,
+      date: i.date,
+      audio: { name: path.basename(audioPath), size: aStat.size, path: audioDest, ...(sec > 0 ? { seconds: sec } : {}) },
+      ...(material ? { material } : {}),
+      options: {
+        figureMode: ["slides", "generated", "both", "none"].includes(i.options?.figureMode) ? i.options.figureMode : "slides",
+        allowExternalLlm: i.options?.allowExternalLlm !== false,
+        noteMode: i.options?.noteMode === "single" ? "single" : "pipeline",
+      },
+      status: "queued",
+      createdAt: new Date().toISOString(),
+    };
+    await getProcessor().edit((all) => {
+      all.push(lecture);
+    });
+    getProcessor().kick();
+    return { ok: true, lecture };
+  } catch (e) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return fail(e.code === "ENOSPC" ? "복사하다가 저장 공간이 다 찼어요." : "파일을 앱으로 옮기지 못했어요. 다시 해 주세요.");
+  }
+}
+
+async function removeLectures(pred) {
+  // 처리기가 lectures.json 을 고치는 중일 수 있어 같은 줄에 세워 지운다
+  const gone = await getProcessor().edit((list) => {
+    const out = list.filter(pred);
+    const keep = list.filter((l) => !pred(l));
+    list.splice(0, list.length, ...keep);
+    return out;
+  });
+  for (const l of gone) {
+    await getProcessor().forgetLecture(l);
+    await fs.rm(lectureDir(l.id), { recursive: true, force: true }).catch(() => {});
+  }
+  return gone.length;
+}
+ipcMain.handle("lectures:get", () => readJson("lectures.json", []));
+ipcMain.handle("lecture:create", (_e, input) => createLecture(input));
+ipcMain.handle("lecture:remove", (_e, id) => removeLectures((l) => l.id === id));
+ipcMain.handle("lectures:removeCourse", async (_e, courseId) => {
+  const n = await removeLectures((l) => l.courseId === courseId);
+  await getProcessor().forgetCourse(courseId);
+  return n;
+});
+
+// ---------- 내려받기 ----------
+let downloader;
+function getDownloader() {
+  if (!downloader) {
+    // 모델은 앱 업데이트·재설치에도 남도록 앱 폴더 바깥(LOCALAPPDATA)에 둔다
+    const base = process.env.LOCALAPPDATA || app.getPath("userData");
+    downloader = new Downloader({
+      stateFile: dataFile("downloads.json"),
+      defaultDir: path.join(base, "dasi", "models"),
+      readSetup: () => readJson("setup.json", {}),
+    });
+    let doneBefore = null;
+    downloader.on("progress", (s) => {
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send("dl:progress", s);
+      // 새로 다 받은 모델이 생기면 워커가 그 폴더를 쓰도록 다시 띄운다
+      const done = s.items.filter((x) => x.state === "done").map((x) => x.id).join(",");
+      if (doneBefore !== null && done !== doneBefore) scheduleWorker();
+      doneBefore = done;
+    });
+  }
+  return downloader;
+}
+ipcMain.handle("dl:status", () => getDownloader().status());
+ipcMain.handle("dl:start", () => {
+  getDownloader().start().catch((e) => console.error("[dasi] download", e));
+});
+ipcMain.handle("dl:pause", () => getDownloader().pause());
+ipcMain.handle("dl:option", (_e, patch) => getDownloader().setOption(patch ?? {}));
+ipcMain.handle("dl:pickDir", async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const r = await dialog.showOpenDialog(win, {
+    title: "모델을 받을 폴더",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dir = path.join(r.filePaths[0], "dasi-models");
+  await getDownloader().setOption({ dir });
+  return dir;
+});
+
+// ---------- AI 워커 ----------
+/** 설정에서 고른 것과 받은 모델을 워커 환경변수로 */
+async function workerEnv() {
+  const s = await readJson("setup.json", {});
+  const dl = await getDownloader().status();
+  const done = new Set(dl.items.filter((x) => x.state === "done").map((x) => x.id));
+  const env = {
+    MODELS_DIR: dl.dir,
+    // 받은 모델만 쓰고 실행 중에 Hugging Face 에서 몰래 받지 않는다
+    HF_HUB_OFFLINE: "1",
+    STT_PROVIDER: s.stt?.mode === "api" ? "api" : "faster_whisper",
+    WHISPER_DEVICE: s.stt?.mode === "cpu" ? "cpu" : "auto",
+    // 검색을 이 PC에서 하기로 했어도 모델을 다 받기 전에는 가벼운 임시 방식으로 둔다
+    EMBEDDER: s.stt?.search === "api" ? "api" : done.has("embed") ? "bge_m3" : "hash",
+    RERANKER: done.has("rerank") ? "bge" : "none",
+  };
+  const groq = await loadSecret("ai.groq").catch(() => "");
+  if (s.stt?.mode === "api" && groq) {
+    env.STT_API_BASE = "https://api.groq.com/openai/v1";
+    env.STT_API_KEY = groq;
+  }
+  const gemini = await loadSecret("ai.gemini").catch(() => "");
+  if (gemini) env.GEMINI_API_KEY = gemini;
+  if (s.ai?.mode === "existing" && s.ai.existing?.base) {
+    env.FREELLMAPI_BASE = s.ai.existing.base;
+    const k = await loadSecret("ai.freellmapi").catch(() => "");
+    if (k) env.FREELLMAPI_KEY = k;
+  }
+  return env;
+}
+
+// ---------- 노트 엔진: 내장 Postgres + 서버 + 워커 ----------
+/** 한 번 만들어 DPAPI 로 저장해 두는 내부 비밀값 (사용자는 모른다) */
+async function internalSecret(name, make) {
+  let v = await loadSecret(name).catch(() => "");
+  if (!v) {
+    v = make();
+    await saveSecret(name, v);
+  }
+  return v;
+}
+const alnum = (n) => crypto.randomBytes(n).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, n);
+
+async function engineSecrets() {
+  return {
+    dbPassword: await internalSecret("app.db", () => alnum(32)),
+    jwt: await internalSecret("app.jwt", () => crypto.randomBytes(48).toString("base64")),
+    integration: await internalSecret("app.integration", () => crypto.randomBytes(32).toString("base64")),
+  };
+}
+
+/** 서버에 들어갈 앱 안의 로컬 계정. fresh 면 새로 만든다(비밀값을 잃어 예전 계정에 못 들어갈 때) */
+async function localAccount(fresh) {
+  if (fresh) await removeSecret("app.account").catch(() => {});
+  const raw = await internalSecret("app.account", () =>
+    JSON.stringify({ email: `me-${alnum(10).toLowerCase()}@dasi.app`, password: alnum(32) }),
+  );
+  const s = await readJson("setup.json", {});
+  return { ...JSON.parse(raw), name: String(s.profile?.name || "나").slice(0, 100) };
+}
+
+const broadcast = (ch, v) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send(ch, v);
+};
+
+let services;
+function getServices() {
+  if (!services) {
+    services = new Services({
+      resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+      appDir: path.join(__dirname, ".."),
+      dataDir: path.join(app.getPath("userData"), "engine"),
+      logDir: path.join(app.getPath("userData"), "logs"),
+      secrets: engineSecrets,
+      workerEnv,
+    });
+    services.on("state", (st) => {
+      broadcast("worker:state", st);
+      if (st.state === "ready") getProcessor().kick();
+    });
+  }
+  return services;
+}
+
+/** PowerPoint 가 깔려 있으면 PDF 로 바꾼다(없으면 false) */
+function pptToPdf(src, dst) {
+  const q = (p) => p.replace(/'/g, "''");
+  const ps = `$ErrorActionPreference='Stop'; $pp = New-Object -ComObject PowerPoint.Application; try { $d = $pp.Presentations.Open('${q(src)}', $true, $false, $false); $d.SaveAs('${q(dst)}', 32); $d.Close() } finally { $pp.Quit() }`;
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 180_000, windowsHide: true }, (err) => resolve(!err));
+  });
+}
+
+let processor;
+function getProcessor() {
+  if (!processor) {
+    processor = new Processor({
+      serverUrl: () => services?.serverUrl() ?? null,
+      store: {
+        lectures: () => readJson("lectures.json", []),
+        saveLectures: (l) => writeJson("lectures.json", l),
+        courses: () => readJson("courses.json", []),
+        map: () => readJson("server-map.json", {}),
+        saveMap: (m) => writeJson("server-map.json", m),
+      },
+      account: localAccount,
+      lectureDir,
+      pptToPdf,
+    });
+    processor.on("changed", (list) => broadcast("lectures:changed", list));
+  }
+  return processor;
+}
+
+let workerTimer;
+function scheduleWorker(delay = 1500) {
+  clearTimeout(workerTimer);
+  workerTimer = setTimeout(async () => {
+    const ok = await getServices().restartWorker().catch((e) => console.error("[dasi] engine", e));
+    if (ok === false) scheduleWorker(30_000); // 노트를 만드는 중이면 끝날 때까지 기다렸다가 다시
+  }, delay);
+}
+ipcMain.handle("worker:status", () => getServices().status());
+ipcMain.handle("worker:restart", async () => {
+  const s = getServices();
+  if (s.status().state === "failed") {
+    await s.stop();
+    return s.start();
+  }
+  return s.restartWorker();
+});
+ipcMain.handle("lecture:retry", (_e, id) => getProcessor().retry(id));
+
+app.whenReady().then(async () => {
+  createWindow();
+  if ((await readJson("setup.json", {})).finished) getServices().start();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+let quitting = false;
+app.on("before-quit", (e) => {
+  if (quitting || !services) return;
+  // Postgres 를 깔끔하게 멈춘 뒤에 끈다
+  e.preventDefault();
+  quitting = true;
+  services.stop().finally(() => app.quit());
+});
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

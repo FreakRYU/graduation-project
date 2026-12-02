@@ -71,9 +71,13 @@ public class LectureController {
                              @RequestPart(value = "pdf", required = false) MultipartFile pdf,
                              @RequestParam(defaultValue = "true") boolean autoStart,
                              @RequestParam(defaultValue = "true") boolean allowExternalLlm,
-                             @RequestParam(defaultValue = "slides") String figureMode) {
+                             @RequestParam(defaultValue = "slides") String figureMode,
+                             @RequestParam(defaultValue = "pipeline") String noteMode) {
         if (!List.of("slides", "generated", "both", "none").contains(figureMode)) {
             throw ApiException.badRequest("figureMode must be slides, generated, both or none");
+        }
+        if (!List.of("pipeline", "single").contains(noteMode)) {
+            throw ApiException.badRequest("noteMode must be pipeline or single");
         }
         courses.getOwned(courseId, CurrentUser.id(jwt));
         if (sessionNo < 1) {
@@ -93,7 +97,7 @@ public class LectureController {
             return l;
         });
         if (autoStart) {
-            jobService.start(lecture, Map.of("allowExternalLlm", allowExternalLlm, "figureMode", figureMode));
+            jobService.start(lecture, Map.of("allowExternalLlm", allowExternalLlm, "figureMode", figureMode, "noteMode", noteMode));
         }
         return toDto(lectures.findById(lecture.getId()).orElseThrow());
     }

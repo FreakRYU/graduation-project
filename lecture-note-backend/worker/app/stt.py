@@ -24,6 +24,7 @@ from typing import Callable
 import httpx
 
 from .config import Settings
+from .models import cuda_bin_dirs, whisper_source
 
 log = logging.getLogger(__name__)
 
@@ -79,16 +80,28 @@ def to_wav16k(src: Path, dst: Path) -> Path:
 
 # ------------------------------------------------------------ faster-whisper
 
-def _add_cuda_dll_dirs() -> None:
-    """pip 로 설치한 nvidia-cublas / nvidia-cudnn DLL 을 Windows 검색 경로에 넣는다."""
+_dll_dirs_added: set[str] = set()
+
+
+def _add_cuda_dll_dirs(extra: list[Path] | None = None) -> None:
+    """cuBLAS / cuDNN DLL 을 Windows 검색 경로에 넣는다.
+
+    데스크톱 앱이 받아 둔 CUDA 묶음(extra)을 먼저 보고, 다음으로 pip 로 설치한 nvidia-* 패키지를 본다.
+    """
     if os.name != "nt":
         return
     import site
 
+    dirs = list(extra or [])
     for sp in site.getsitepackages():
-        for bin_dir in (Path(sp) / "nvidia").glob("*/bin"):
-            os.add_dll_directory(str(bin_dir))
-            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+        dirs += sorted((Path(sp) / "nvidia").glob("*/bin"))
+    for bin_dir in dirs:
+        key = str(bin_dir)
+        if key in _dll_dirs_added or not bin_dir.is_dir():
+            continue
+        _dll_dirs_added.add(key)
+        os.add_dll_directory(key)
+        os.environ["PATH"] = key + os.pathsep + os.environ.get("PATH", "")
 
 
 def _cuda_free_bytes() -> int | None:
@@ -138,7 +151,7 @@ class FasterWhisperSTT:
         self.s = s
 
     def _load(self):
-        _add_cuda_dll_dirs()
+        _add_cuda_dll_dirs(cuda_bin_dirs(self.s))
         from faster_whisper import WhisperModel
 
         device = self.s.whisper_device
@@ -147,11 +160,11 @@ class FasterWhisperSTT:
         compute = self.s.whisper_compute_type
         if compute == "auto":
             compute = "int8_float16" if device == "cuda" else "int8"
-        key = (self.s.whisper_model, device, compute)
+        key = (whisper_source(self.s), device, compute)
         with FasterWhisperSTT._lock:
             if FasterWhisperSTT._model_key != key:
                 log.info("loading whisper model=%s device=%s compute=%s", *key)
-                FasterWhisperSTT._model = WhisperModel(self.s.whisper_model, device=device, compute_type=compute)
+                FasterWhisperSTT._model = WhisperModel(key[0], device=device, compute_type=compute)
                 FasterWhisperSTT._model_key = key
         self.device = device
         return FasterWhisperSTT._model

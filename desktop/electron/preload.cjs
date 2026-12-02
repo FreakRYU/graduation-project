@@ -1,0 +1,46 @@
+// 화면에 열어 주는 기능은 이것뿐이다. 키 원문은 화면으로 돌아가지 않는다(끝 4자리만)
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("desktop", {
+  getSetup: () => ipcRenderer.invoke("setup:get"),
+  saveSetup: (patch) => ipcRenderer.invoke("setup:save", patch),
+  getCourses: () => ipcRenderer.invoke("courses:get"),
+  saveCourses: (list) => ipcRenderer.invoke("courses:save", list),
+  detectHardware: () => ipcRenderer.invoke("hw:detect"),
+  verifyAi: (provider, key) => ipcRenderer.invoke("ai:verify", provider, key),
+  verifyFreellm: (url, key) => ipcRenderer.invoke("ai:freellm", url, key),
+  verifyCanvas: (base, token) => ipcRenderer.invoke("lms:canvas", base, token),
+  verifyNotion: (token, link) => ipcRenderer.invoke("export:notion", token, link),
+  hasSecret: (name) => ipcRenderer.invoke("secret:has", name),
+  removeSecret: (name) => ipcRenderer.invoke("secret:remove", name),
+  openUrl: (url) => ipcRenderer.invoke("open:url", url),
+  dlStatus: () => ipcRenderer.invoke("dl:status"),
+  dlStart: () => ipcRenderer.invoke("dl:start"),
+  dlPause: () => ipcRenderer.invoke("dl:pause"),
+  dlOption: (patch) => ipcRenderer.invoke("dl:option", patch),
+  dlPickDir: () => ipcRenderer.invoke("dl:pickDir"),
+  // 끌어 놓거나 고른 파일의 디스크 경로. 복사는 main 이 한다
+  pathOf: (file) => webUtils.getPathForFile(file),
+  getLectures: () => ipcRenderer.invoke("lectures:get"),
+  createLecture: (input) => ipcRenderer.invoke("lecture:create", input),
+  removeLecture: (id) => ipcRenderer.invoke("lecture:remove", id),
+  removeCourseLectures: (courseId) => ipcRenderer.invoke("lectures:removeCourse", courseId),
+  retryLecture: (id) => ipcRenderer.invoke("lecture:retry", id),
+  onLectures: (cb) => {
+    const fn = (_e, l) => cb(l);
+    ipcRenderer.on("lectures:changed", fn);
+    return () => ipcRenderer.removeListener("lectures:changed", fn);
+  },
+  workerStatus: () => ipcRenderer.invoke("worker:status"),
+  workerRestart: () => ipcRenderer.invoke("worker:restart"),
+  onWorker: (cb) => {
+    const fn = (_e, s) => cb(s);
+    ipcRenderer.on("worker:state", fn);
+    return () => ipcRenderer.removeListener("worker:state", fn);
+  },
+  onDl: (cb) => {
+    const fn = (_e, s) => cb(s);
+    ipcRenderer.on("dl:progress", fn);
+    return () => ipcRenderer.removeListener("dl:progress", fn);
+  },
+});

@@ -16,7 +16,7 @@ from dataclasses import asdict
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db, rag
+from . import db, models, rag
 from .config import get_settings
 from .embed import get_embedder, get_reranker
 from .jobs import JobQueue, JobRequest
@@ -71,7 +71,8 @@ def health():
     except Exception:
         db_ok = False
     return {"status": "ok" if db_ok else "degraded", "db": db_ok, "stt": s.stt_provider,
-            "whisperModel": s.whisper_model, "embedder": s.embedder, "reranker": s.reranker,
+            "whisperModel": models.whisper_source(s), "embedder": s.embedder, "reranker": s.reranker,
+            "models": models.describe(s),
             "llm": get_llm().describe(),
             "queue": {"waiting": queue.q.qsize(), "current": queue.current.jobId if queue.current else None}}
 

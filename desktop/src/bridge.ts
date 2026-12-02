@@ -1,0 +1,367 @@
+// 화면이 쓰는 껍데기 기능. Electron 안에서는 preload 가 넣어 준 window.desktop 을 쓰고,
+// 그냥 브라우저로 열었을 때(화면 미리보기)는 아래 가짜를 쓴다. 가짜는 아무 곳에도 연결하지 않는다.
+
+export type Gpu = { name: string; vramMB: number; driver: string; nvidia: boolean; driverOk: boolean };
+export type Hardware = {
+  gpu: Gpu | null;
+  others: string[];
+  cpu: { model: string; cores: number };
+  ramGB: number;
+  disk: { freeGB: number; path: string };
+};
+export type Check = { ok: true; last4: string; message?: string } | { ok: false; message: string };
+export type CanvasCheck =
+  | { ok: true; last4: string; base: string; user: string; courses: { id: string; name: string }[] }
+  | { ok: false; message: string };
+export type NotionCheck = { ok: true; last4: string; pageId: string; title: string } | { ok: false; message: string };
+export type FreellmCheck = { ok: true; last4: string; base: string; message: string } | { ok: false; message: string };
+
+export type DlId = "whisper" | "cuda" | "embed" | "rerank";
+export type DlItem = {
+  id: DlId;
+  why: string;
+  optional?: boolean;
+  on?: boolean;
+  source: string;
+  size: number; // 받을 양(바이트)
+  disk: number; // 다 받은 뒤 차지하는 양
+  got: number;
+  state: "wait" | "run" | "unpack" | "paused" | "error" | "done";
+  error?: string;
+  speed: number; // 바이트/초
+};
+export type DlStatus = { dir: string; items: DlItem[]; free: number | null; need: number; running: boolean; allDone: boolean };
+
+type ProcState = "off" | "starting" | "ready" | "failed" | "missing";
+/** 노트 엔진(내장 DB · 서버 · AI 워커) 상태 */
+export type WorkerStatus = {
+  state: "off" | "starting" | "ready" | "failed";
+  pg: { state: ProcState; error?: string };
+  server: { state: ProcState; error?: string };
+  worker: {
+    state: ProcState;
+    error?: string;
+    health?: { stt: string; whisperModel: string; embedder: string; reranker: string; models?: Record<string, unknown> };
+  };
+};
+
+export type LectureInput = {
+  courseId: string;
+  sessionNo: number;
+  title: string;
+  date: string;
+  audio: { name: string; size: number; path: string; seconds?: number };
+  material?: { name: string; size: number; path: string };
+  options: { figureMode: string; allowExternalLlm: boolean; noteMode: string };
+};
+export type LectureResult = { ok: true; lecture: import("./lectures").Lecture } | { ok: false; message: string };
+
+export type Desktop = {
+  getSetup: () => Promise<Record<string, unknown>>;
+  saveSetup: (patch: Record<string, unknown>) => Promise<unknown>;
+  getCourses: () => Promise<unknown[]>;
+  saveCourses: (list: unknown[]) => Promise<void>;
+  detectHardware: () => Promise<Hardware>;
+  verifyAi: (provider: string, key: string) => Promise<Check>;
+  verifyFreellm: (url: string, key: string) => Promise<FreellmCheck>;
+  verifyCanvas: (base: string, token: string) => Promise<CanvasCheck>;
+  verifyNotion: (token: string, link: string) => Promise<NotionCheck>;
+  hasSecret: (name: string) => Promise<string>;
+  removeSecret: (name: string) => Promise<void>;
+  openUrl: (url: string) => Promise<void>;
+  dlStatus: () => Promise<DlStatus>;
+  dlStart: () => Promise<void>;
+  dlPause: () => Promise<void>;
+  dlOption: (patch: { rerank?: boolean; dir?: string }) => Promise<void>;
+  dlPickDir: () => Promise<string | null>;
+  onDl: (cb: (s: DlStatus) => void) => () => void;
+  pathOf: (file: File) => string;
+  getLectures: () => Promise<unknown[]>;
+  createLecture: (input: LectureInput) => Promise<LectureResult>;
+  removeLecture: (id: string) => Promise<number>;
+  removeCourseLectures: (courseId: string) => Promise<number>;
+  retryLecture: (id: string) => Promise<void>;
+  onLectures: (cb: (l: unknown[]) => void) => () => void;
+  workerStatus: () => Promise<WorkerStatus>;
+  workerRestart: () => Promise<boolean>;
+  onWorker: (cb: (s: WorkerStatus) => void) => () => void;
+};
+
+declare global {
+  interface Window {
+    desktop?: Desktop;
+  }
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const store = "dasi-preview-setup";
+
+// ---------- 미리보기용 가짜 내려받기: 실제로는 아무것도 받지 않고 진행만 흉내 낸다 ----------
+const GB = 1024 ** 3;
+const fake = {
+  whisper: { size: 1621665983, disk: 1621665983, source: "huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo" },
+  cuda: { size: 1249463701, disk: 1856000000, source: "pypi.org (NVIDIA)" },
+  embed: { size: 2293315801, disk: 2293315801, source: "huggingface.co/BAAI/bge-m3" },
+  rerank: { size: 2293242108, disk: 2293242108, source: "huggingface.co/BAAI/bge-reranker-v2-m3" },
+};
+const sim = { got: {} as Partial<Record<DlId, number>>, rerank: false, dir: "C:\\Users\\student\\AppData\\Local\\dasi\\models", timer: 0, run: null as DlId | null };
+const subs = new Set<(s: DlStatus) => void>();
+function previewFree() {
+  try {
+    const v = localStorage.getItem("dasi-preview-free");
+    if (v) return Number(v) * GB;
+  } catch {}
+  return 182 * GB;
+}
+async function simStatus(): Promise<DlStatus> {
+  const s = (await preview.getSetup()) as { stt?: { mode?: string; search?: string }; hw?: Hardware };
+  const want: Omit<DlItem, "source" | "size" | "disk" | "got" | "state" | "speed">[] = [];
+  const mode = s.stt?.mode;
+  if (mode === "gpu" || mode === "cpu") {
+    want.push({ id: "whisper", why: mode === "gpu" ? "받아쓰기를 이 PC의 GPU로 해요" : "받아쓰기를 이 PC의 CPU로 해요" });
+    if (mode === "gpu" && s.hw?.gpu?.nvidia) want.push({ id: "cuda", why: "NVIDIA GPU로 받아쓰려면 필요해요" });
+  }
+  if ((s.stt?.search ?? "local") === "local") {
+    want.push({ id: "embed", why: "질문할 때 강의 내용을 이 PC에서 찾아요" });
+    want.push({ id: "rerank", why: "찾은 내용을 한 번 더 골라 엉뚱한 근거를 줄여요", optional: true, on: sim.rerank });
+  }
+  const items: DlItem[] = want.map((w) => {
+    const f = fake[w.id];
+    const got = Math.min(sim.got[w.id] ?? 0, f.size);
+    const state = got >= f.size ? "done" : sim.run === w.id ? "run" : got > 0 ? "paused" : "wait";
+    return { ...w, ...f, got, state, speed: sim.run === w.id ? 38 * 1024 ** 2 : 0 };
+  });
+  const todo = items.filter((x) => x.state !== "done" && (!x.optional || x.on));
+  const need = todo.length ? todo.reduce((n, x) => n + (x.size - x.got) * 1.1 + (x.disk !== x.size ? x.disk : 0), 0) + 2 * GB : 0;
+  return { dir: sim.dir, items, free: previewFree(), need: Math.round(need), running: !!sim.run, allDone: !todo.length };
+}
+async function simTick() {
+  const st = await simStatus();
+  const next = st.items.find((x) => x.state !== "done" && (!x.optional || x.on));
+  if (!next || !sim.timer) {
+    window.clearInterval(sim.timer);
+    sim.timer = 0;
+    sim.run = null;
+  } else {
+    sim.run = next.id;
+    sim.got[next.id] = Math.min(next.size, (sim.got[next.id] ?? 0) + next.size / 40);
+  }
+  const s2 = await simStatus();
+  subs.forEach((cb) => cb(s2));
+}
+
+const preview: Desktop = {
+  async getSetup() {
+    try {
+      return JSON.parse(localStorage.getItem(store) || "{}");
+    } catch {
+      return {};
+    }
+  },
+  async saveSetup(patch) {
+    try {
+      localStorage.setItem(store, JSON.stringify(patch));
+    } catch {}
+    return patch;
+  },
+  async getCourses() {
+    try {
+      return JSON.parse(localStorage.getItem("dasi-preview-courses") || "[]");
+    } catch {
+      return [];
+    }
+  },
+  async saveCourses(list) {
+    try {
+      localStorage.setItem("dasi-preview-courses", JSON.stringify(list));
+    } catch {}
+  },
+  async detectHardware() {
+    await wait(1400);
+    return {
+      gpu: { name: "NVIDIA GeForce GTX 1660 SUPER", vramMB: 6144, driver: "566.36", nvidia: true, driverOk: true },
+      others: [],
+      cpu: { model: "AMD Ryzen 5 3600 6-Core Processor", cores: 12 },
+      ramGB: 16,
+      disk: { freeGB: 182.4, path: "C:\\Users\\student\\AppData\\Roaming\\dasi" },
+    };
+  },
+  async verifyAi(_p, key) {
+    await wait(700);
+    return key.trim().length >= 10 ? { ok: true, last4: key.trim().slice(-4), message: "연결됐어요." } : { ok: false, message: "키가 너무 짧아요. 전체를 복사해 붙여 넣어 주세요." };
+  },
+  async verifyFreellm(url, key) {
+    await wait(700);
+    return url ? { ok: true, last4: key.slice(-4), base: url, message: "연결됐어요. 쓸 수 있는 모델 12개를 찾았어요." } : { ok: false, message: "주소를 넣어 주세요." };
+  },
+  async verifyCanvas(base, token) {
+    await wait(900);
+    if (token.trim().length < 10) return { ok: false, message: "토큰이 너무 짧아요. 전체를 복사해 붙여 넣어 주세요." };
+    return {
+      ok: true,
+      last4: token.slice(-4),
+      base: base.startsWith("http") ? base : `https://${base}`,
+      user: "김학생",
+      courses: [
+        { id: "1", name: "운영체제" },
+        { id: "2", name: "소프트웨어 보안" },
+        { id: "3", name: "신호및시스템" },
+        { id: "4", name: "데이터베이스" },
+      ],
+    };
+  },
+  async verifyNotion(token, link) {
+    await wait(800);
+    if (token.trim().length < 10) return { ok: false, message: "통합 토큰이 너무 짧아요. 전체를 복사해 붙여 넣어 주세요." };
+    if (!/[0-9a-f]{32}/i.test(link.replace(/-/g, ""))) return { ok: false, message: "페이지 링크에서 페이지를 찾지 못했어요. 노션에서 '링크 복사'한 주소를 그대로 붙여 넣어 주세요." };
+    return { ok: true, last4: token.slice(-4), pageId: "x", title: "강의 노트" };
+  },
+  async hasSecret() {
+    return "";
+  },
+  async removeSecret() {},
+  async openUrl(url) {
+    window.open(url, "_blank", "noopener");
+  },
+  dlStatus: simStatus,
+  async dlStart() {
+    const st = await simStatus();
+    if (sim.timer || (st.free != null && st.free < st.need)) return;
+    sim.timer = window.setInterval(simTick, 250);
+    simTick();
+  },
+  async dlPause() {
+    window.clearInterval(sim.timer);
+    sim.timer = 0;
+    sim.run = null;
+    const s2 = await simStatus();
+    subs.forEach((cb) => cb(s2));
+  },
+  async dlOption(patch) {
+    if ("rerank" in patch) sim.rerank = !!patch.rerank;
+    if (patch.dir) sim.dir = patch.dir;
+    const s2 = await simStatus();
+    subs.forEach((cb) => cb(s2));
+  },
+  async dlPickDir() {
+    await wait(300);
+    sim.dir = "D:\\dasi-models";
+    try {
+      localStorage.removeItem("dasi-preview-free");
+    } catch {}
+    const s2 = await simStatus();
+    subs.forEach((cb) => cb(s2));
+    return sim.dir;
+  },
+  onDl(cb) {
+    subs.add(cb);
+    return () => subs.delete(cb);
+  },
+  // 미리보기: 파일은 복사하지 않고 이름·크기만 남긴다
+  pathOf(file) {
+    return file.name;
+  },
+  async getLectures() {
+    try {
+      return JSON.parse(localStorage.getItem("dasi-preview-lectures") || "[]");
+    } catch {
+      return [];
+    }
+  },
+  async createLecture(i) {
+    await wait(900);
+    const list = (await preview.getLectures()) as { courseId: string; sessionNo: number }[];
+    if (list.some((l) => l.courseId === i.courseId && l.sessionNo === i.sessionNo)) return { ok: false, message: `${i.sessionNo}회차는 이미 있어요. 다른 번호를 넣어 주세요.` };
+    const lecture = {
+      id: Math.random().toString(36).slice(2, 10),
+      courseId: i.courseId,
+      sessionNo: i.sessionNo,
+      title: i.title,
+      date: i.date,
+      audio: i.audio,
+      ...(i.material ? { material: { ...i.material, kind: i.material.name.toLowerCase().endsWith(".pdf") ? "pdf" : "ppt" } } : {}),
+      options: i.options,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+    } as import("./lectures").Lecture;
+    try {
+      localStorage.setItem("dasi-preview-lectures", JSON.stringify([...list, lecture]));
+    } catch {}
+    return { ok: true, lecture };
+  },
+  async removeLecture(id) {
+    const list = (await preview.getLectures()) as { id: string }[];
+    try {
+      localStorage.setItem("dasi-preview-lectures", JSON.stringify(list.filter((l) => l.id !== id)));
+    } catch {}
+    return 1;
+  },
+  async removeCourseLectures(courseId) {
+    const list = (await preview.getLectures()) as { courseId: string }[];
+    try {
+      localStorage.setItem("dasi-preview-lectures", JSON.stringify(list.filter((l) => l.courseId !== courseId)));
+    } catch {}
+    return 1;
+  },
+  // 미리보기에서는 워커를 띄우지 않는다. 켜진 것처럼만 보여 준다
+  // 미리보기: 대기 중인 강의를 흉내 내 진행시킨다
+  async retryLecture(id) {
+    const list = (await preview.getLectures()) as import("./lectures").Lecture[];
+    const l = list.find((x) => x.id === id);
+    if (l) Object.assign(l, { status: "queued", message: undefined, progress: 0 });
+    try {
+      localStorage.setItem("dasi-preview-lectures", JSON.stringify(list));
+    } catch {}
+    previewTick();
+  },
+  onLectures(cb) {
+    previewListeners.add(cb);
+    previewTick();
+    return () => previewListeners.delete(cb);
+  },
+  async workerStatus() {
+    const ok = { state: "ready" as const };
+    return {
+      state: "ready",
+      pg: ok,
+      server: ok,
+      worker: { state: "ready", health: { stt: "faster_whisper", whisperModel: "large-v3-turbo", embedder: "bge_m3", reranker: "none" } },
+    };
+  },
+  async workerRestart() {
+    return true;
+  },
+  onWorker() {
+    return () => {};
+  },
+};
+
+const previewListeners = new Set<(l: unknown[]) => void>();
+const STAGES = ["upload", "audio", "pdf", "stt", "mapping", "segment", "sections", "verify", "visualize", "merge", "index"];
+let previewTimer = 0;
+function previewTick() {
+  if (previewTimer) return;
+  previewTimer = window.setTimeout(async () => {
+    previewTimer = 0;
+    const list = (await preview.getLectures()) as import("./lectures").Lecture[];
+    let busy = false;
+    for (const l of list) {
+      if (l.status === "queued") Object.assign(l, { status: "running", stage: "upload", progress: 0 });
+      else if (l.status === "running") {
+        const p = Math.min(100, (l.progress ?? 0) + 4);
+        Object.assign(l, { progress: p, stage: STAGES[Math.min(STAGES.length - 1, Math.floor((p / 100) * STAGES.length))] });
+        if (p >= 100) l.status = /실패/.test(l.title) ? "failed" : "done";
+        if (l.status === "failed") l.message = "무료 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 키를 하나 더 연결해 주세요.";
+      }
+      busy ||= l.status === "running";
+    }
+    try {
+      localStorage.setItem("dasi-preview-lectures", JSON.stringify(list));
+    } catch {}
+    previewListeners.forEach((f) => f(list));
+    if (busy) previewTick();
+  }, 700);
+}
+
+export const isPreview = typeof window !== "undefined" && !window.desktop;
+export const desktop: Desktop = (typeof window !== "undefined" && window.desktop) || preview;

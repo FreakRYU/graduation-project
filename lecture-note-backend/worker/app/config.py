@@ -59,10 +59,17 @@ class Settings(BaseSettings):
     embed_api_base: str = "http://localhost:3001/v1"
     embed_api_key: str = ""
     embed_api_model: str = "bge-m3"
+    embed_model: str = "BAAI/bge-m3"  # 이름(HF 캐시) 또는 폴더 경로
     reranker: Literal["none", "bge"] = "none"
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
     # bge 재순위 점수(시그모이드)가 이보다 낮으면 답변 보류. OT 강의 측정: 무관한 질문 최대 0.0015,
     # 관련 질문은 대부분 0.02 이상이었다 (0.05 로 두면 관련 질문 10개 중 3개를 보류했다)
     rerank_abstain_threshold: float = 0.01
+
+    # ---- 데스크톱 앱이 받은 모델 ----
+    # 앱이 첫 실행 뒤 받은 모델 폴더. <models_dir>/<whisper|cuda|embed|rerank>/.done 이 있는 항목은
+    # whisper_model·embed_model·rerank_model 대신 그 폴더를 쓰고, CUDA DLL 도 그 폴더에서 찾는다 (app/models.py)
+    models_dir: Path | None = None
 
     # ---- 파이프라인 ----
     mapping_window_sec: float = 60.0

@@ -15,6 +15,7 @@ import httpx
 import numpy as np
 
 from .config import Settings, get_settings
+from .models import embed_source, rerank_source
 from .textproc import tokenize
 
 log = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ class BgeM3Embedder:
         # fp32 로 GPU 에 올린 뒤 half() 하면 순간적으로 2.2GB 가 필요해 Whisper 와 함께 있을 때 OOM 이 난다.
         # 처음부터 fp16 으로 읽는다
         kwargs = {"torch_dtype": torch.float16} if device == "cuda" else {}
-        self.model = SentenceTransformer("BAAI/bge-m3", device=device, model_kwargs=kwargs)
+        self.model = SentenceTransformer(embed_source(get_settings()), device=device, model_kwargs=kwargs)
         self.dim = self.model.get_sentence_embedding_dimension()
         if self.dim != dim:
             raise ValueError(f"bge-m3 dim {self.dim} != embed_dim {dim}")
@@ -120,7 +121,7 @@ class BgeReranker:
         # fp32 로 둔다. GTX 16xx 처럼 텐서 코어가 없는 GPU 에서는 fp16 이 오히려 5배 느렸다
         # (후보 10개 재순위: fp32 1.1초, fp16 5.5초). 질문마다 도는 단계라 속도를 우선한다
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = CrossEncoder("BAAI/bge-reranker-v2-m3", max_length=512, device=device)
+        self.model = CrossEncoder(rerank_source(get_settings()), max_length=512, device=device)
 
     def score(self, query: str, docs: list[str]) -> list[float] | None:
         import torch
