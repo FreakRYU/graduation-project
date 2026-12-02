@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     section_concurrency: int = 4  # 섹션별 정리 동시 호출 수 (무료 티어 분당 한도를 고려)
     max_fix_rounds: int = 3
     svg_enabled: bool = True
+    # 시간대 제목 아래 그림: slides(그 시간에 띄운 PDF 슬라이드, 기본) / generated(도구로 그린 도식) / both / none.
+    # 작업 옵션 figureMode 로 회차마다 바꿀 수 있다
+    figure_mode: Literal["slides", "generated", "both", "none"] = "slides"
     # 섹션 그림 도구 (쉼표 구분): infographic(AntV), typst(CeTZ·fletcher), penrose(집합), code(코드 박스)
     figure_tools: str = "infographic,typst,penrose,code"
     # AntV 아이콘: 영어 키워드가 AntV 아이콘 검색 서비스(weavefox.cn)로 나간다. 외부 전송을 끈 강의는 항상 뺀다

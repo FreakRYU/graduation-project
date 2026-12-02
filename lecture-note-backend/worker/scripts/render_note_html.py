@@ -47,6 +47,11 @@ PAGE = """<!doctype html>
   /* LLM 이 만든 SVG 는 width/height 없이 viewBox 만 있는 경우가 많아, 그대로 두면 300px 로 작게 그려진다 */
   figure img {{ display:block; width:auto; max-width:100%; height:auto; margin:0 auto; }}  /* 작은 그림을 늘리지 않는다 */
   figcaption {{ color:#57534e; font-size:.85rem; text-align:center; margin-top:8px; }}
+  /* 시간대별 슬라이드: 16:9 썸네일을 가로로 늘어놓고, 넘치면 가로로 넘긴다 */
+  .slides {{ display:flex; gap:12px; overflow-x:auto; margin:12px 0 20px; padding-bottom:6px; }}
+  .slides figure.slide {{ flex:0 0 auto; width:min(360px, 80%); margin:0; padding:6px; }}
+  .slides figure.slide img {{ width:100%; border-radius:4px; }}
+  .slides figcaption {{ font-variant-numeric:tabular-nums; margin-top:4px; }}
 </style></head>
 <body><main>{body}</main></body></html>
 """
@@ -68,6 +73,38 @@ def _normalize_lists(md: str) -> str:
                 out.append("")
         out.append(line)
     return "\n".join(out)
+
+
+_SLIDE = re.compile(r"^!\[([^\]]*)\]\(slide:(\d+)\)\s*$")
+
+
+def _slide_galleries(lines: list[str], lid: int) -> list[str]:
+    """연속된 ![3쪽 · 00:12:30](slide:3) 줄을 슬라이드 썸네일 줄 하나로 묶는다. 이미지는 저장소에서 읽어 data: 로 넣는다."""
+    from app.config import get_settings
+
+    slides_dir = Path(get_settings().storage_root) / "lectures" / str(lid) / "slides"
+    out: list[str] = []
+    group: list[str] = []
+
+    def flush():
+        if group:
+            out.extend(["", '<div class="slides">' + "".join(group) + "</div>", ""])
+            group.clear()
+
+    for line in lines:
+        m = _SLIDE.match(line.strip())
+        if not m:
+            if line.strip() or not group:
+                flush()
+                out.append(line)
+            continue
+        f = slides_dir / f"{m.group(2)}.jpg"
+        if f.exists():
+            src = "data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode()
+            group.append(f'<figure class="slide"><img alt="{html.escape(m.group(1))}" src="{src}">'
+                         f'<figcaption>{html.escape(m.group(1))}</figcaption></figure>')
+    flush()
+    return out
 
 
 def main() -> int:
@@ -106,6 +143,7 @@ def main() -> int:
                           f'<figcaption>그림: {f["title"]}</figcaption></figure>', ""]
     if by_title:
         print(f"경고: 제목을 찾지 못한 그림 {len(by_title)}개: {list(by_title)}")
+    lines = _slide_galleries(lines, lid)
     body = markdown.markdown(_normalize_lists("\n".join(lines)), extensions=["tables", "sane_lists"])
     out.write_text(PAGE.format(title=html.escape(title), body=body), encoding="utf-8")
     print(out)

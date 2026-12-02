@@ -23,7 +23,7 @@ from typing import Callable
 from ..figures import TOOLS as FIGURE_TOOLS
 from ..figures import FigureError, render_figure
 from ..llm import LLM, LLMError, parse_json
-from ..mapping import pages_for_range
+from ..mapping import pages_for_range, slides_for_time
 from ..textproc import fmt_hms, parse_hms
 from . import prompts
 from .signals import figure_signals
@@ -54,6 +54,8 @@ class NoteOptions:
     concurrency: int = 4
     max_fix_rounds: int = 3
     svg_enabled: bool = True
+    # 시간대 제목 아래에 무엇을 둘지: slides(그 시간에 띄운 슬라이드, 기본) / generated(도구로 그린 도식) / both / none
+    figure_mode: str = "slides"
     figure_tools: tuple[str, ...] = FIGURE_TOOLS   # 쓸 그림 도구 (app/figures)
     figure_fix_rounds: int = 3                   # 도구 오류를 LLM 에 돌려줘 고치는 횟수
     figure_icons: bool = True                    # AntV 아이콘 (키워드가 아이콘 검색 서비스로 나감)
@@ -66,6 +68,11 @@ class NoteResult:
     summary_md: str
     full_md: str
     meta: dict = field(default_factory=dict)
+
+
+def slide_markdown(slides: list[dict]) -> str:
+    """시간대 제목 아래에 둘 슬라이드 이미지 줄. 주소 'slide:{쪽}' 은 화면·내보내기에서 실제 이미지 주소로 바꾼다."""
+    return "\n".join(f"![{s['page']}쪽 · {fmt_hms(s['start'])}](slide:{s['page']})" for s in slides)
 
 
 def _numbered(lines: list[dict]) -> str:
@@ -224,7 +231,8 @@ class NotePipeline:
                 md = await self._chat("section", system, user, ctx)
             done += 1
             self.on_stage("sections", done / len(secs))
-            return {**sec, "pages": pages, "markdown": strip_outer_fence(md)}
+            return {**sec, "pages": pages, "slides": slides_for_time(ctx.mapping, sec["start_sec"], sec["end_sec"]),
+                    "markdown": strip_outer_fence(md)}
 
         self.on_stage("sections", 0.0)
         return list(await asyncio.gather(*(one(s) for s in secs)))
@@ -239,6 +247,7 @@ class NotePipeline:
             raise LLMError("single 모드 출력에서 '## [시작 ~ 끝] 제목' 형식의 섹션을 찾지 못했습니다")
         for s in secs:
             s["pages"] = pages_for_range(ctx.mapping, s["start_line"], s["end_line"])
+            s["slides"] = slides_for_time(ctx.mapping, s["start_sec"], s["end_sec"])
         self.on_stage("sections", 1.0)
         return secs
 
@@ -270,7 +279,7 @@ class NotePipeline:
     async def visualize(self, ctx: NoteContext, secs: list[dict]) -> list[dict]:
         """구간마다 그림 도구 하나를 고르고(기획), 그 도구의 문법으로 원본을 쓰게 한 뒤 도구가 SVG 로 그린다.
         도구가 오류를 내면 오류 메시지를 돌려줘 원본을 고치게 한다 (최대 figure_fix_rounds 회)."""
-        if not self.o.svg_enabled:
+        if not self.o.svg_enabled or self.o.figure_mode not in ("generated", "both"):
             return secs
         sem = asyncio.Semaphore(self.o.concurrency)
         self.on_stage("visualize", 0.0)
@@ -344,6 +353,8 @@ class NotePipeline:
             # 수업 정리 규칙 3: '## [HH:MM:SS ~ HH:MM:SS] 제목', 섹션 끝마다 '---'
             parts += [f"## [{fmt_hms(s['start_sec'])} ~ {fmt_hms(s['end_sec'])}] {s['title']}", ""]
             # 그림은 시간대 제목 바로 아래에 둔다: 본문을 읽기 전에 구간 전체 구조를 먼저 보게 한다
+            if self.o.figure_mode in ("slides", "both") and s.get("slides"):
+                parts += [slide_markdown(s["slides"]), ""]
             if s.get("svg"):
                 parts += ["*(그림: 웹 화면에서 표시)*", ""]
             parts += [s["markdown"], "", "---", ""]

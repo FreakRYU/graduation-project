@@ -56,7 +56,7 @@ async def test_figure_error_is_fed_back_to_llm():
             raise FigureError("없는 템플릿: list-row-nope")
         return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>'
 
-    pipe = NotePipeline(FakeLLM(handler), NoteOptions(), render=render)
+    pipe = NotePipeline(FakeLLM(handler), NoteOptions(figure_mode="generated"), render=render)
     out = await pipe.visualize(_ctx(), _sec())
     assert out[0]["svg"] and pipe.meta["svg"]["1"].startswith("ok: infographic")
     assert "없는 템플릿" in prompts_seen[1]  # 두 번째 요청에 도구 오류가 들어간다
@@ -70,12 +70,12 @@ async def test_local_only_strips_icons_and_none_skips():
         return "infographic list-grid-badge-card\ndata\n  lists\n    - label A\n      icon database\n    - label B"
 
     seen = []
-    pipe = NotePipeline(FakeLLM(handler), NoteOptions(),
+    pipe = NotePipeline(FakeLLM(handler), NoteOptions(figure_mode="generated"),
                         render=lambda t, s: seen.append(s) or '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g/></svg>')
     await pipe.visualize(_ctx(local_only=True), _sec())
     assert "icon" not in seen[0]
 
-    skip = NotePipeline(FakeLLM(lambda t, m, j: json.dumps({"tool": "none", "idea": ""})), NoteOptions(),
+    skip = NotePipeline(FakeLLM(lambda t, m, j: json.dumps({"tool": "none", "idea": ""})), NoteOptions(figure_mode="generated"),
                         render=lambda t, s: 1 / 0)
     out = await skip.visualize(_ctx(), _sec())
     assert "svg" not in out[0] and skip.meta["svg"]["1"] == "skipped"
@@ -144,7 +144,7 @@ def test_signals_none_for_notice():
 async def test_code_without_code_in_notes_falls_back(fake_llm):
     # 기획자가 code 를 골라도 노트에 코드가 없으면 infographic 으로 바꿔 코드를 지어내지 않게 한다
     seen = []
-    pipe = NotePipeline(fake_llm, NoteOptions(svg_enabled=True, figure_fix_rounds=0),
+    pipe = NotePipeline(fake_llm, NoteOptions(svg_enabled=True, figure_mode="generated", figure_fix_rounds=0),
                         render=lambda tool, src: seen.append(tool) or "<svg xmlns='http://www.w3.org/2000/svg'><text>x</text></svg>")
     ctx = NoteContext(course="", lecture_title="", session_no=0, lines=[], pages=[], mapping=[])
     await pipe.visualize(ctx, [{"ord": 1, "title": "시험 안내", "markdown": "- 중간고사 10/26\n- 30분 필기"}])

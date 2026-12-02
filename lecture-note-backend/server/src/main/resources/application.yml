@@ -34,3 +34,9 @@ app:
     base-url: ${WORKER_URL:http://localhost:8000}
     # 서버 <-> 워커 내부 호출 공유 토큰
     internal-token: ${INTERNAL_TOKEN:dev-internal-token}
+  # 내보낸 노트(velog 등)의 슬라이드 이미지가 가리킬 이 서버의 공개 주소
+  public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
+  integrations:
+    # Canvas·노션 토큰 암호화와 공개 이미지 주소 서명에 쓰는 키. 비우면 JWT_SECRET 에서 만든다
+    secret: ${INTEGRATION_SECRET:}
+    notion-api: ${NOTION_API:https://api.notion.com/v1}

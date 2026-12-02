@@ -89,11 +89,21 @@ hash 는 강사 소개 구간을 3쪽(과목 정보)으로, 슬라이드가 없�
 
 GPU 메모리: Whisper + BGE-M3(fp16) + 재순위(fp32)를 한 프로세스에 올려 5.6GB / 6GB. GTX 16xx 는 텐서 코어가 없어 fp16 이 fp32 보다 약 5배 느렸다. 그래서 질문마다 도는 재순위는 fp32, 회차당 한 번 도는 색인용 임베딩은 VRAM 을 아끼려고 fp16 으로 둔다.
 
-**섹션 그림(4단계)**: 시간대마다 그림 하나를 시간대 제목 바로 아래에 둔다. LLM 이 좌표를 직접 찍지 않고, 구간마다 그릴 도구를 하나 고른 뒤 그 도구의 문법만 쓴다. 도구: AntV Infographic(대부분의 개념 도식. 흐름·단계·비교·계층·분류), Typst + CeTZ/fletcher(수식·파형·블록 다이어그램), Penrose(집합 관계), Carbon 모양 코드 박스(CS 강의에서 줄 단위로 설명한 코드. Carbon 웹은 코드를 외부로 보내므로 Pygments 로 같은 모양을 직접 그린다). 도구 선택은 코드가 구간 노트에서 코드 조각·수식·분기 표현을 세어 권장 도구를 함께 넘긴다(코드를 따라간 구간 → code, 수식 관계·분기·반복이 있는 흐름·블록도 → Typst, 분기 없는 단계·나열·비교·분류 → AntV). 노트에 코드가 거의 없는데 code 를 고르면 AntV 로 바꿔 코드를 지어내지 않게 한다. 그림은 가로로 뻗게 한다(세로로 쌓이는 템플릿 금지, 높이가 폭보다 크면 되돌림). 렌더러가 오류를 내면 오류 문장을 LLM 에 돌려줘 고치게 한다(최대 3회). AntV 쪽은 렌더 전에 data 필드 이름·항목 수를 검사하고(틀리면 AntV 가 10초 제한까지 멈춘다), 렌더 뒤 노트 폭 720px 기준으로 너무 넓거나(글자 10px 미만) 길면, 또는 항목 글자가 그려지지 않으면 돌려보낸다. 글꼴은 Pretendard(코드는 JetBrains Mono, 둘 다 SIL OFL)를 그림에 쓰인 글자만 부분 글꼴(woff2)로 SVG 안에 넣어 보는 PC 와 상관없이 같게 보이고, AntV 의 글자 폭 측정도 같은 Pretendard 폭 표를 써서 쓸데없는 줄바꿈을 없앴다. 한국어는 어절 단위로만 줄을 바꾼다. 설치: `cd worker/render; npm install; ../.venv/Scripts/python make_font_metrics.py` (폭 표 `render/fonts/*.mjs` 생성). AntV 아이콘 키워드는 외부 검색 서비스(weavefox.cn)로 나가므로 외부 전송을 끈 작업에서는 아이콘을 빼고, `FIGURE_ICONS=false` 로 항상 끌 수 있다. 사용할 도구는 `FIGURE_TOOLS` 로 고른다. 웹 노트 페이지에서 움직이는 그림(Motion Canvas)은 웹 서비스 단계의 과제로 남겼다. 이미 만든 노트는 `scripts/redraw_svg.py <lecture_id>` 로 그림만 다시 그린다.
+**시간대별 슬라이드(기본 그림)**: 그림 방식 기본값은 `slides` 다. PDF 를 쪽별 JPEG(가로 1280px)로 `lectures/{id}/slides/{쪽}.jpg` 에 렌더링하고, 전사–슬라이드 매핑(1분 창 DP)에서 구간 시각 범위와 겹치는 쪽을 처음 나온 시각 순서로 고른다(같은 쪽이 여러 번 나오면 한 번만, 20초 미만으로 스친 쪽은 빼고, 많으면 오래 머문 8장까지). 노트에는 시간대 제목 바로 아래 `![3쪽 · 00:12:30](slide:3)` 줄로 들어가고 `note_sections.slides` 에 `[{"page","start","end"}]` 로 저장된다. 서버는 서명이 붙은 `/public/lectures/{id}/slides/{쪽}.jpg?sig=…` 주소로 로그인 없이 이미지를 내려준다(img 태그, 내보낸 글에서도 보이게). 도구로 그린 도식은 선택 사항이 됐다: 업로드의 `figureMode` 또는 작업 옵션 `{"figureMode": "generated" | "both" | "none"}`, 워커 기본값은 `FIGURE_MODE`. PDF 없이 만든 노트는 슬라이드 자리가 비고, 나중에 PDF 를 붙인 뒤 노트를 다시 만들면 된다. 이미 만든 노트는 `scripts/attach_slides.py <lecture_id>` 로 저장된 매핑을 써서 슬라이드만 붙인다.
+
+**섹션 그림(4단계, 선택)**: 시간대마다 그림 하나를 시간대 제목 바로 아래에 둔다. LLM 이 좌표를 직접 찍지 않고, 구간마다 그릴 도구를 하나 고른 뒤 그 도구의 문법만 쓴다. 도구: AntV Infographic(대부분의 개념 도식. 흐름·단계·비교·계층·분류), Typst + CeTZ/fletcher(수식·파형·블록 다이어그램), Penrose(집합 관계), Carbon 모양 코드 박스(CS 강의에서 줄 단위로 설명한 코드. Carbon 웹은 코드를 외부로 보내므로 Pygments 로 같은 모양을 직접 그린다). 도구 선택은 코드가 구간 노트에서 코드 조각·수식·분기 표현을 세어 권장 도구를 함께 넘긴다(코드를 따라간 구간 → code, 수식 관계·분기·반복이 있는 흐름·블록도 → Typst, 분기 없는 단계·나열·비교·분류 → AntV). 노트에 코드가 거의 없는데 code 를 고르면 AntV 로 바꿔 코드를 지어내지 않게 한다. 그림은 가로로 뻗게 한다(세로로 쌓이는 템플릿 금지, 높이가 폭보다 크면 되돌림). 렌더러가 오류를 내면 오류 문장을 LLM 에 돌려줘 고치게 한다(최대 3회). AntV 쪽은 렌더 전에 data 필드 이름·항목 수를 검사하고(틀리면 AntV 가 10초 제한까지 멈춘다), 렌더 뒤 노트 폭 720px 기준으로 너무 넓거나(글자 10px 미만) 길면, 또는 항목 글자가 그려지지 않으면 돌려보낸다. 글꼴은 Pretendard(코드는 JetBrains Mono, 둘 다 SIL OFL)를 그림에 쓰인 글자만 부분 글꼴(woff2)로 SVG 안에 넣어 보는 PC 와 상관없이 같게 보이고, AntV 의 글자 폭 측정도 같은 Pretendard 폭 표를 써서 쓸데없는 줄바꿈을 없앴다. 한국어는 어절 단위로만 줄을 바꾼다. 설치: `cd worker/render; npm install; ../.venv/Scripts/python make_font_metrics.py` (폭 표 `render/fonts/*.mjs` 생성). AntV 아이콘 키워드는 외부 검색 서비스(weavefox.cn)로 나가므로 외부 전송을 끈 작업에서는 아이콘을 빼고, `FIGURE_ICONS=false` 로 항상 끌 수 있다. 사용할 도구는 `FIGURE_TOOLS` 로 고른다. 웹 노트 페이지에서 움직이는 그림(Motion Canvas)은 웹 서비스 단계의 과제로 남겼다. 이미 만든 노트는 `scripts/redraw_svg.py <lecture_id>` 로 그림만 다시 그린다.
 
 **LLM 호출 한도 확인**: `python scripts/llm_status.py` (주기적으로는 `--watch 60`) 가 freellmapi 의 `/v1/providers`·`/v1/quota-forecast` 를 읽어 공급자별 상태(정상·한도 초과·키 오류), 한도가 풀리는 시각(KST), 추적되는 일일 한도 잔량을 보여 준다. `redraw_svg.py` 는 LLM 호출이 실패하면 이 상태를 함께 출력한다. 요청별 오류·지연·모델별 사용량은 freellmapi 대시보드(http://localhost:3001)의 Analytics·Logs 에서 본다.
 
-**단위 테스트**: `worker/tests` 36개 통과 (구간 검사·보정, 마크다운/LaTeX/볼드/`<br>` 검사·자동 보정, SVG 검사, 그림 도구 검사(코드 박스, AntV 필드·항목 수·가로 배치, 도구 권장 신호, 오류 되먹임), DP 매핑, RRF, 인용·답변 보류, single 모드 분할, 게이트웨이 설정).
+**단위 테스트**: `worker/tests` 39개 통과 (구간 검사·보정, 마크다운/LaTeX/볼드/`<br>` 검사·자동 보정, SVG 검사, 그림 도구 검사(코드 박스, AntV 필드·항목 수·가로 배치, 도구 권장 신호, 오류 되먹임), DP 매핑, 시간대별 슬라이드 선택·배치, RRF, 인용·답변 보류, single 모드 분할, 게이트웨이 설정). `server` 는 `.\gradlew test` 로 12개 (노션 블록 변환, Canvas 모의 서버로 PDF 수집·쪽 넘기기·리다이렉트 토큰 누출 방지, 내보내기 마크다운). DB 가 필요한 1개는 `DB_URL` 이 있을 때만 돈다.
+
+## LMS 연동과 내보내기
+
+**Canvas LMS (경희대 e-campus 등)**: 학생이 Canvas 의 계정 → 설정 → "새 액세스 토큰"으로 만든 토큰과 학교 LMS 주소를 `PUT /api/integrations/canvas` 로 넣으면, 서버가 `/api/v1/users/self` 로 확인한 뒤 토큰을 AES-GCM 으로 암호화해 `integrations` 테이블에 둔다(화면에는 끝 4자리만). PDF 는 주차학습(모듈의 File 항목) → 공지(첨부파일, 본문에 걸린 `/files/{id}` 링크) → 게시판(토론 주제, 같은 방식) → 파일 메뉴(학생에게 숨겨진 과목이 많아 403 은 건너뜀) 순서로 모으고 같은 파일은 처음 찾은 곳으로 한 번만 보여 준다. 내려받을 때 Canvas 가 파일 저장소로 리다이렉트하면 직접 따라가며, 토큰은 LMS 호스트에만 보내고 사설·루프백 주소로는 가지 않는다(200MB 제한, `%PDF-` 확인). 학교가 학생 토큰 발급을 막아 두었으면 쓸 수 없다.
+
+**노션**: 노션 "내 통합"에서 내부 통합을 만들고, 노트를 넣을 상위 페이지의 `… → 연결`에 그 통합을 추가한 뒤 토큰과 페이지 링크를 `PUT /api/integrations/notion` 으로 넣는다. 내보내기는 상위 페이지 아래에 `과목 · N회차 제목` 페이지를 새로 만든다. 마크다운을 commonmark 로 읽어 노션 블록(제목, 문단, 목록 2단계 중첩, 코드, 인용, 구분선, 표, 블록·인라인 수식, 굵게·기울임·코드·링크)으로 바꾸고, 슬라이드·도식 이미지는 노션 File Upload API 로 직접 올려 서버가 공개 주소가 아니어도 보인다. 블록은 100개(중첩 포함 900개) 단위로 나눠 붙이고 429 면 `Retry-After` 만큼 쉬었다 다시 한다.
+
+**velog**: 공식 글쓰기 API 가 없어 붙여넣기용 마크다운을 준다(`target=velog` 는 제목 줄을 빼고 velog 제목 칸에 넣을 제목을 `X-Note-Title` 헤더로 준다). 이미지는 `PUBLIC_BASE_URL` 기준 서명 주소라, velog 독자에게 보이려면 서버가 공개 주소로 배포되어 있어야 한다.
 
 ## LLM: freellmapi 를 기본 경로로
 
@@ -139,13 +149,22 @@ copy .env.example .env    # FREELLMAPI_BASE/KEY 등 채우기
 |---|---|---|
 | POST | `/api/auth/signup`, `/api/auth/login` | JWT 발급 |
 | GET/POST | `/api/courses` | 과목 목록·생성 |
-| POST | `/api/courses/{id}/lectures` | multipart: `sessionNo`, `title`, `audio`, `pdf?`, `autoStart`, `allowExternalLlm` |
-| GET | `/api/lectures/{id}` · `/note` · `/transcript` · `/jobs` | 회차, 노트(전체 + 섹션 + SVG), 전사, 작업 이력 |
-| POST | `/api/lectures/{id}/jobs` | 노트 재생성. 옵션 예: `{"noteMode":"single","sttProvider":"api","skipSvg":true}` |
+| POST | `/api/courses/{id}/lectures` | multipart: `sessionNo`, `title`, `audio`, `pdf?`, `autoStart`, `allowExternalLlm`, `figureMode`(slides 기본 / generated / both / none) |
+| GET | `/api/lectures/{id}` · `/note` · `/transcript` · `/jobs` | 회차, 노트(전체 + 섹션 + 시간대별 슬라이드 `slides[{page,startSec,endSec,imageUrl}]` + 도식 `figureUrl`), 전사, 작업 이력 |
+| POST | `/api/lectures/{id}/pdf` | multipart `pdf`: 이미 만든 회차에 강의자료를 붙이거나 바꾼다 (반영은 작업 재실행) |
+| POST | `/api/lectures/{id}/jobs` | 노트 재생성. 옵션 예: `{"figureMode":"both","noteMode":"single","sttProvider":"api"}` |
+| GET | `/public/lectures/{id}/slides/{쪽}.jpg?sig=` · `/figures/{구간}.svg?sig=` | 서명된 이미지 (로그인 불필요) |
+| GET/PUT/DELETE | `/api/integrations` · `/canvas` · `/notion` | 연동 목록·연결(`{baseUrl, token}` / `{token, parentPage}`)·해제 |
+| GET | `/api/lms/canvas/courses` · `/courses/{canvasId}/pdfs` | Canvas 수강 과목, 과목의 PDF(출처: module·announcement·discussion·files) |
+| POST | `/api/lectures/{id}/pdf/canvas` | `{"fileId"}`: Canvas 파일을 받아 회차 강의자료로 |
+| GET | `/api/lectures/{id}/export/markdown` | `target=velog`(기본)·`markdown`, `slides`, `figures`, `download=true` 면 .md 파일 |
+| POST | `/api/lectures/{id}/export/notion` | `{"parentPage?", "slides?", "figures?"}` → `{pageId, url, blocks, images}` |
 | GET | `/api/jobs/{id}` | 상태·단계·진행률 |
 | POST | `/api/courses/{id}/ask` | `{"question", "lectureIds?", "topK?"}` → 답변 + 인용(회차·시간·쪽) 또는 보류 |
 
 ## 남은 일
 
 - freellmapi 설치 후 실제 모델로 1시간 강의 노트를 생성해 pipeline 과 single 방식의 결과를 비교한다.
-- Chainlit 챗 UI 마운트, Notion MCP 저장, 프론트.
+- 웹 프론트엔드 (화면·플로우 정리: `../docs/service-spec-for-figma.md`).
+- 실제 Canvas 토큰·노션 통합으로 연동 확인 (지금은 모의 서버 테스트만).
+- 강의 중 슬라이드가 바뀐 시각에 맞춰 본문 문단 사이에 슬라이드를 끼우기 (지금은 시간대 제목 아래에 모아 둔다).

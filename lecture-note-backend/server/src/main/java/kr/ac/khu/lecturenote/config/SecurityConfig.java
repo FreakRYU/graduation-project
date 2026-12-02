@@ -31,6 +31,8 @@ public class SecurityConfig {
                         // 워커 콜백은 공유 토큰으로 따로 검사한다 (InternalJobController)
                         .requestMatchers("/internal/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
+                        // 노트 이미지: 주소에 붙은 서명으로 PublicAssetController 가 검사한다
+                        .requestMatchers(HttpMethod.GET, "/public/**").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()));
         return http.build();

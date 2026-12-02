@@ -46,6 +46,22 @@ public class StorageService {
         return save(lectureId, "slides.pdf", file);
     }
 
+    /** LMS 등에서 받아 온 PDF 바이트를 저장한다 */
+    public String savePdf(long lectureId, byte[] data) {
+        if (data.length < 5 || !new String(data, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-")) {
+            throw ApiException.badRequest("downloaded file is not a PDF");
+        }
+        String rel = "lectures/" + lectureId + "/slides.pdf";
+        Path target = root.resolve(rel).normalize();
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, data);
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to store " + rel, e);
+        }
+        return rel;
+    }
+
     public void deleteLecture(long lectureId) {
         try {
             FileSystemUtils.deleteRecursively(root.resolve("lectures").resolve(String.valueOf(lectureId)));

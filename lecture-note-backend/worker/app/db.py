@@ -73,10 +73,11 @@ def save_note(lecture_id: int, sections: list[dict], summary_md: str, full_md: s
         with c.cursor() as cur:
             cur.executemany(
                 """INSERT INTO note_sections (lecture_id, ord, title, start_line, end_line, start_sec, end_sec,
-                                              pages, markdown, svg)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                              pages, slides, markdown, svg)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 [(lecture_id, s["ord"], s["title"][:300], s["start_line"], s["end_line"], s["start_sec"],
-                  s["end_sec"], s["pages"], s["markdown"], s.get("svg")) for s in sections])
+                  s["end_sec"], s["pages"], Jsonb(s.get("slides") or []), s["markdown"], s.get("svg"))
+                 for s in sections])
         c.execute(
             """INSERT INTO lecture_notes (lecture_id, summary_md, full_md, meta, updated_at)
                VALUES (%s,%s,%s,%s, now())

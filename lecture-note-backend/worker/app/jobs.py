@@ -15,7 +15,7 @@ from .embed import get_embedder
 from .llm import LLM, get_llm
 from .mapping import map_slides
 from .notes.pipeline import NoteContext, NoteOptions, NotePipeline
-from .pdf import process_pdf
+from .pdf import process_pdf, render_slides
 from .stt import make_stt, to_wav16k
 
 log = logging.getLogger(__name__)
@@ -111,6 +111,8 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
         if req.pdfPath:
             pages = await process_pdf(root / req.pdfPath, llm, min_chars=s.vision_min_chars, local_only=local_only)
             await asyncio.to_thread(db.save_pages, req.lectureId, pages)
+            # 노트의 시간대별 슬라이드 이미지 (서버가 lectures/{id}/slides/{쪽}.jpg 를 내려준다)
+            await asyncio.to_thread(render_slides, root / req.pdfPath, root / "lectures" / str(req.lectureId) / "slides")
 
         # 3) 전사 (GPU 작업이라 스레드에서)
         await stage("stt")
@@ -133,9 +135,13 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
         mapping = await asyncio.to_thread(map_slides, lines, pages, embedder, s.mapping_window_sec)
 
         # 5) 노트 5단계
+        figure_mode = opts.get("figureMode", s.figure_mode)
+        if figure_mode not in ("slides", "generated", "both", "none"):
+            figure_mode = s.figure_mode
         pipe = NotePipeline(llm, NoteOptions(mode=opts.get("noteMode", s.note_mode), min_section_sec=s.segment_min_sec, block_chars=s.segment_block_chars,
                                              concurrency=s.section_concurrency, max_fix_rounds=s.max_fix_rounds,
                                              svg_enabled=s.svg_enabled and not opts.get("skipSvg", False),
+                                             figure_mode=figure_mode,
                                              figure_tools=tuple(t.strip() for t in s.figure_tools.split(",") if t.strip()),
                                              figure_icons=s.figure_icons),
                             on_stage=stage_cb)
@@ -143,7 +149,7 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
                           pages=pages, mapping=mapping, local_only=local_only)
         result = await pipe.run(ctx)
         meta = {**result.meta, "stt_sec": round(stt_sec, 1), "lines": len(lines),
-                "audio_sec": lines[-1]["end"], "pages": len(pages),
+                "audio_sec": lines[-1]["end"], "pages": len(pages), "figure_mode": figure_mode,
                 "mapping": [{"start": m["start"], "page": m["page_no"]} for m in mapping]}
         await asyncio.to_thread(db.save_note, req.lectureId, result.sections, result.summary_md, result.full_md, meta)
 

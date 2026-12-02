@@ -96,6 +96,41 @@ def map_slides(lines: list[dict], pages: list[dict], embedder, window_sec: float
     return out
 
 
+def slides_for_time(mapping: list[dict], start_sec: float, end_sec: float, *, limit: int = 8,
+                    min_sec: float = 20.0) -> list[dict]:
+    """구간(시각 범위)에 띄워져 있던 슬라이드를 처음 나온 시각 순서로 돌려준다: [{"page","start","end"}].
+
+    mapping 은 map_slides 결과 또는 노트 meta 에 저장된 [{"start","page"}] (end 가 없으면 다음 창 시작으로 본다).
+    같은 쪽이 여러 번 나오면 처음 나온 시각을 쓰고 머문 시간을 더한다. 너무 많으면 오래 머문 쪽부터 limit 개만 남긴다.
+    """
+    rows = []
+    for i, m in enumerate(mapping):
+        page = m.get("page_no", m.get("page"))
+        s = float(m["start"])
+        e = float(m["end"]) if m.get("end") is not None else (
+            float(mapping[i + 1]["start"]) if i + 1 < len(mapping) else s + 60.0)
+        rows.append((page, s, e))
+    found: dict[int, dict] = {}
+    for page, s, e in rows:
+        if page is None:
+            continue
+        a, b = max(s, start_sec), min(e, end_sec)
+        if b <= a:
+            continue
+        if page not in found:
+            found[page] = {"page": int(page), "start": round(a, 1), "end": round(b, 1), "dur": 0.0}
+        f = found[page]
+        f["end"] = round(max(f["end"], b), 1)
+        f["dur"] += b - a
+    out = sorted(found.values(), key=lambda f: f["start"])
+    if len(out) > 1:
+        out = [f for f in out if f["dur"] >= min_sec] or out[:1]
+    if len(out) > limit:
+        keep = {id(f) for f in sorted(out, key=lambda f: -f["dur"])[:limit]}
+        out = [f for f in out if id(f) in keep]
+    return [{k: f[k] for k in ("page", "start", "end")} for f in out]
+
+
 def pages_for_range(mapping: list[dict], first_line: int, last_line: int, limit: int = 4) -> list[int]:
     """구간(줄 범위)과 겹치는 창들에 매핑된 쪽을 많이 나온 순서로 돌려준다."""
     counts: dict[int, int] = {}

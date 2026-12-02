@@ -30,6 +30,17 @@ def render_png(pdf: Path, page_no: int, zoom: float = 1.6) -> bytes:
         return pix.tobytes("png")
 
 
+def render_slides(pdf: Path, out_dir: Path, width: int = 1280, quality: int = 82) -> int:
+    """모든 쪽을 가로 width 픽셀 JPEG 로 저장한다 (out_dir/{쪽}.jpg). 노트의 시간대별 슬라이드로 쓴다."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with fitz.open(pdf) as doc:
+        for i, page in enumerate(doc, start=1):
+            zoom = width / max(page.rect.width, 1)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            (out_dir / f"{i}.jpg").write_bytes(pix.tobytes("jpg", jpg_quality=quality))
+        return doc.page_count
+
+
 async def process_pdf(pdf: Path, llm: LLM | None, *, min_chars: int = 30, local_only: bool = False) -> list[dict]:
     pages = extract_text(pdf)
     if llm is None:

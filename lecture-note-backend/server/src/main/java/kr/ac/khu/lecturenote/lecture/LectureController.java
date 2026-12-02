@@ -70,7 +70,11 @@ public class LectureController {
                              @RequestPart("audio") MultipartFile audio,
                              @RequestPart(value = "pdf", required = false) MultipartFile pdf,
                              @RequestParam(defaultValue = "true") boolean autoStart,
-                             @RequestParam(defaultValue = "true") boolean allowExternalLlm) {
+                             @RequestParam(defaultValue = "true") boolean allowExternalLlm,
+                             @RequestParam(defaultValue = "slides") String figureMode) {
+        if (!List.of("slides", "generated", "both", "none").contains(figureMode)) {
+            throw ApiException.badRequest("figureMode must be slides, generated, both or none");
+        }
         courses.getOwned(courseId, CurrentUser.id(jwt));
         if (sessionNo < 1) {
             throw ApiException.badRequest("sessionNo must be >= 1");
@@ -89,7 +93,7 @@ public class LectureController {
             return l;
         });
         if (autoStart) {
-            jobService.start(lecture, Map.of("allowExternalLlm", allowExternalLlm));
+            jobService.start(lecture, Map.of("allowExternalLlm", allowExternalLlm, "figureMode", figureMode));
         }
         return toDto(lectures.findById(lecture.getId()).orElseThrow());
     }
@@ -105,6 +109,27 @@ public class LectureController {
         Lecture l = access.getOwned(lectureId, CurrentUser.id(jwt));
         lectures.delete(l);
         storage.deleteLecture(lectureId);
+    }
+
+    /** 이미 만든 회차에 강의자료 PDF 를 붙이거나 바꾼다. 노트에 반영하려면 작업을 다시 실행한다 */
+    @PostMapping(value = "/api/lectures/{lectureId}/pdf", consumes = "multipart/form-data")
+    public LectureDto attachPdf(@AuthenticationPrincipal Jwt jwt, @PathVariable long lectureId,
+                                @RequestPart("pdf") MultipartFile pdf) {
+        Lecture l = access.getOwned(lectureId, CurrentUser.id(jwt));
+        if (pdf.isEmpty()) {
+            throw ApiException.badRequest("pdf file is empty");
+        }
+        String path = storage.savePdf(lectureId, pdf);
+        return toDto(setPdf(l.getId(), path));
+    }
+
+    /** PDF 경로를 회차에 기록한다 (직접 올리기·LMS 가져오기 공통) */
+    public Lecture setPdf(long lectureId, String pdfPath) {
+        return tx.execute(s -> {
+            Lecture l = lectures.findById(lectureId).orElseThrow(() -> ApiException.notFound("lecture"));
+            l.setFiles(l.getAudioPath(), pdfPath);
+            return lectures.save(l);
+        });
     }
 
     /** 노트 생성 (재)실행 */
