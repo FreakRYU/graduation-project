@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "auto"  # cuda → int8_float16, cpu → int8
     whisper_language: str = "ko"
     whisper_beam_size: int = 5
+    # 0 보다 크면 VAD 로 자른 구간을 이만큼씩 묶어 GPU 에서 한꺼번에 전사한다 (BatchedInferencePipeline).
+    # GTX 1660 SUPER, 10분 녹음: 순차 30.0초 → 배치 8 21.2초. 글자 일치율 94.6%, 틀리는 곳만 다르고 어느 쪽이 낫지 않았다.
+    # 배치 결과는 30~60초 덩어리라 단어 시각으로 문장 단위(평균 8초 안팎)로 다시 자른다. 0 이면 예전 순차 방식.
+    # -1(auto): 사용자 PC 마다 GPU 가 다르므로, CUDA 의 남은 메모리를 보고 8/4/0 을 고른다. CPU 는 0.
+    # 배치 중 GPU 메모리가 모자라면 순차 방식으로 처음부터 다시 전사한다.
+    whisper_batch_size: int = -1
     # 과목명·슬라이드 용어를 hotwords 로 넣을지. 3분 시험에서 고유명사는 일부 나아졌지만
     # 첫 세그먼트가 길게 뭉치는 부작용이 있어 기본은 끄고, 용어 교정은 LLM 정리 단계에서 한다.
     whisper_use_hotwords: bool = False
