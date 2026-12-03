@@ -19,6 +19,7 @@ import {
   LmsImport,
 } from "./Home";
 import type { Lecture } from "./lectures";
+import { NoteView } from "./NoteView";
 import { Upload } from "./Upload";
 import type { Setup } from "./setup";
 import { Shell } from "./ui";
@@ -79,7 +80,8 @@ export default function Workspace({
   const [open, setOpen] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [toast, setToast] = useState("");
-  const [view, setView] = useState<"home" | "dl" | "upload">(
+  const [noteId, setNoteId] = useState<string | null>(null);
+  const [view, setView] = useState<"home" | "dl" | "upload" | "note">(
     fresh ? "dl" : "home",
   );
   const [lectures, setLectures] = useState<Lecture[]>([]);
@@ -102,7 +104,7 @@ export default function Workspace({
     main.current
       ?.querySelector<HTMLElement>("h1")
       ?.focus({ preventScroll: true });
-  }, [open, semester, view, courses === null]);
+  }, [open, semester, view, noteId, courses === null]);
 
   if (!courses) return <div className="boot" />;
 
@@ -117,6 +119,12 @@ export default function Workspace({
   };
 
   const course = view === "dl" ? undefined : courses.find((c) => c.id === open);
+  const noteLecture = view === "note" ? lectures.find((l) => l.id === noteId) : undefined;
+  const openNote = (l: Lecture) => {
+    setOpen(l.courseId);
+    setNoteId(l.id);
+    setView("note");
+  };
   const courseLectures = course
     ? lectures.filter((l) => l.courseId === course.id)
     : [];
@@ -147,13 +155,13 @@ export default function Workspace({
         {course && (
           <>
             <span aria-hidden="true">/</span>
-            {view === "upload" ? (
+            {view === "upload" || noteLecture ? (
               <>
                 <button type="button" onClick={() => setView("home")}>
                   {course.name}
                 </button>
                 <span aria-hidden="true">/</span>
-                <span className="is-now">강의 올리기</span>
+                <span className="is-now">{noteLecture ? `${noteLecture.sessionNo}회차 노트` : "강의 올리기"}</span>
               </>
             ) : (
               <span className="is-now">{course.name}</span>
@@ -205,7 +213,11 @@ export default function Workspace({
   return (
     <Shell bar={bar} one>
       <main className="main" ref={main}>
-        {view === "upload" && course ? (
+        {noteLecture ? (
+          <div className="page page--wide" key={noteLecture.id}>
+            <NoteView lecture={noteLecture} course={course} onBack={() => setView("home")} />
+          </div>
+        ) : view === "upload" && course ? (
           <Upload
             key={course.id}
             course={course}
@@ -238,6 +250,7 @@ export default function Workspace({
                 onUpload={() => setView("upload")}
                 onRemove={(l) => setOverlay({ kind: "lecture", lecture: l })}
                 onRetry={(l) => desktop.retryLecture(l.id)}
+                onOpenNote={openNote}
                 engine={engine && engine.state !== "ready" ? <Engine /> : null}
               />
             ) : (
@@ -253,6 +266,7 @@ export default function Workspace({
                 onAdd={() => setOverlay({ kind: "add" })}
                 onImport={() => setOverlay({ kind: "lms" })}
                 onOpen={(c) => setOpen(c.id)}
+                onOpenNote={openNote}
                 onEdit={(c) => setOverlay({ kind: "edit", course: c })}
                 onDelete={(c) => setOverlay({ kind: "delete", course: c })}
               />

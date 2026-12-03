@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld("desktop", {
     return () => ipcRenderer.removeListener("lectures:changed", fn);
   },
   workerStatus: () => ipcRenderer.invoke("worker:status"),
+  aiQuota: () => ipcRenderer.invoke("ai:quota"),
+  getNote: (id) => ipcRenderer.invoke("note:get", id),
+  getTranscript: (id) => ipcRenderer.invoke("note:transcript", id),
+  saveNoteMd: (id, name) => ipcRenderer.invoke("note:saveMd", id, name),
+  revealFile: (p) => ipcRenderer.invoke("note:reveal", p),
   workerRestart: () => ipcRenderer.invoke("worker:restart"),
   onWorker: (cb) => {
     const fn = (_e, s) => cb(s);

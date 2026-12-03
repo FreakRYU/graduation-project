@@ -41,7 +41,8 @@ export const steps = [
 export const stepColors = ["#a78bfa", "#1f5bd8", "#8cc63f", "#ffc20e", "#e5195e", "#f7931e", "#a78bfa"];
 
 export function aiReady(s: Setup) {
-  if (s.ai.mode === "free") return Object.values(s.ai.free).some(Boolean);
+  // 무료 AI: 앱에 든 freellmapi 가 키 없이 쓰는 공급자로 바로 시작한다. 키는 더 넣을수록 덜 막힌다
+  if (s.ai.mode === "free") return true;
   if (s.ai.mode === "paid") return !!s.ai.paid;
   return !!s.ai.existing;
 }

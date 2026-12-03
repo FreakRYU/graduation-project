@@ -20,6 +20,10 @@ export type Lecture = {
   progress?: number; // 0~100
   message?: string; // 실패 이유나 알림
   server?: { courseId: number; lectureId: number; jobId?: number };
+  /** 노트를 쓰는 데 답한 LLM (많이 쓴 순) */
+  models?: { provider: string; model: string; calls: number }[];
+  /** 앱이 꺼져 멈춘 작업을 저절로 한 번 다시 시작했는지 */
+  resumed?: boolean;
   createdAt: string;
 };
 

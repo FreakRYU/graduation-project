@@ -38,6 +38,7 @@ export type WorkerStatus = {
   state: "off" | "starting" | "ready" | "failed";
   pg: { state: ProcState; error?: string };
   server: { state: ProcState; error?: string };
+  llm: { state: ProcState; error?: string; external?: boolean; providers?: string[] };
   worker: {
     state: ProcState;
     error?: string;
@@ -55,6 +56,18 @@ export type LectureInput = {
   options: { figureMode: string; allowExternalLlm: boolean; noteMode: string };
 };
 export type LectureResult = { ok: true; lecture: import("./lectures").Lecture } | { ok: false; message: string };
+
+export type NoteSection = {
+  ord: number;
+  title: string;
+  startSec: number;
+  endSec: number;
+  markdown: string;
+  figureUrl: string | null;
+  slides: { page: number; startSec: number; endSec: number; imageUrl: string }[];
+};
+export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[] };
+type Failed = { error: string };
 
 export type Desktop = {
   getSetup: () => Promise<Record<string, unknown>>;
@@ -83,6 +96,11 @@ export type Desktop = {
   retryLecture: (id: string) => Promise<void>;
   onLectures: (cb: (l: unknown[]) => void) => () => void;
   workerStatus: () => Promise<WorkerStatus>;
+  aiQuota: () => Promise<import("./llm").Quota | { error: string } | null>;
+  getNote: (id: string) => Promise<Note | Failed>;
+  getTranscript: (id: string) => Promise<{ lineNo: number; startSec: number; endSec: number; text: string }[] | Failed>;
+  saveNoteMd: (id: string, name: string) => Promise<{ path?: string; canceled?: boolean; error?: string }>;
+  revealFile: (path: string) => Promise<void>;
   workerRestart: () => Promise<boolean>;
   onWorker: (cb: (s: WorkerStatus) => void) => () => void;
 };
@@ -325,11 +343,67 @@ const preview: Desktop = {
       state: "ready",
       pg: ok,
       server: ok,
+      llm: { state: "ready", providers: [] },
       worker: { state: "ready", health: { stt: "faster_whisper", whisperModel: "large-v3-turbo", embedder: "bge_m3", reranker: "none" } },
     };
   },
   async workerRestart() {
     return true;
+  },
+  // 미리보기: 짧은 가짜 노트
+  async getNote() {
+    const sec = (ord: number, title: string, a: number, b: number, md: string): NoteSection => ({
+      ord, title, startSec: a, endSec: b, markdown: md, figureUrl: null, slides: [],
+    });
+    return {
+      summaryMd: `## 전체 요약
+
+* 푸리에 급수는 주기 신호를 복소 지수 함수의 합으로 나타낸다
+* 계수 a_k 는 한 주기 적분으로 구한다
+
+다음 시간 전에 확인할 것
+* 오일러 공식 복습`,
+      figureMode: "slides",
+      sections: [
+        sec(0, "주기 신호와 기본 주파수", 0, 218, `### 주기 신호
+* x(t) = x(t + T) 를 만족하면 주기 신호
+* 가장 작은 T 가 기본 주기 T0, ω0 = 2π/T0
+
+| 기호 | 뜻 |
+|---|---|
+| T0 | 기본 주기 |
+| ω0 | 기본 각주파수 |`),
+        sec(1, "푸리에 급수 계수 구하기", 218, 540, `### 분석식
+* a_k = (1/T0) ∫ x(t) e^(-jkω0t) dt
+* k = 0 이면 평균값(직류 성분)
+
+> 시험에 자주 나오는 부분: 대칭성으로 적분 구간을 줄이기`),
+      ],
+    } as Note;
+  },
+  async getTranscript() {
+    return [
+      { lineNo: 1, startSec: 0, endSec: 5, text: "자 오늘은 푸리에 급수를 시작하겠습니다." },
+      { lineNo: 2, startSec: 5, endSec: 12, text: "지난 시간에 주기 신호가 뭔지 이야기했죠." },
+    ];
+  },
+  async saveNoteMd() {
+    return { canceled: true };
+  },
+  async revealFile() {},
+  // 미리보기: 한도가 걸린 곳·얼마 안 남은 곳·넉넉한 곳이 섞인 모습
+  async aiQuota() {
+    const now = Date.now();
+    const at = (min: number) => new Date(now + min * 60_000).toISOString();
+    const providers = [
+      { platform: "groq", name: "Groq", status: "rate_limited", remainingPct: 0, remaining: 0, limit: 1000, low: true, resetAt: at(23), resetGuessed: false },
+      { platform: "google", name: "Google AI Studio", status: "healthy", remainingPct: 18, remaining: 45, limit: 250, low: true, resetAt: at(9 * 60 + 12), resetGuessed: true },
+      { platform: "openrouter", name: "OpenRouter", status: "healthy", remainingPct: 64, remaining: 32, limit: 50, low: false, resetAt: at(5 * 60 + 40), resetGuessed: false },
+      { platform: "kilo", name: "Kilo", status: "healthy", remainingPct: null, remaining: null, limit: null, low: false, resetAt: null, resetGuessed: false },
+      { platform: "llm7", name: "LLM7", status: "healthy", remainingPct: null, remaining: null, limit: null, low: false, resetAt: null, resetGuessed: false },
+      { platform: "ovh", name: "OVHcloud", status: "unknown", remainingPct: null, remaining: null, limit: null, low: false, resetAt: null, resetGuessed: false },
+    ] as import("./llm").QuotaProvider[];
+    return { at: new Date(now).toISOString(), total: 6, usable: 5, limited: 1, nextFree: null, providers };
   },
   onWorker() {
     return () => {};
@@ -337,6 +411,13 @@ const preview: Desktop = {
 };
 
 const previewListeners = new Set<(l: unknown[]) => void>();
+const PREVIEW_MODELS = [
+  { provider: "google", model: "gemini-2.5-flash", calls: 14 },
+  { provider: "groq", model: "llama-3.3-70b-versatile", calls: 6 },
+  { provider: "openrouter", model: "deepseek/deepseek-chat-v3.1:free", calls: 3 },
+  { provider: "kilo", model: "qwen/qwen3-coder:free", calls: 2 },
+  { provider: "llm7", model: "gpt-oss-20b", calls: 1 },
+];
 const STAGES = ["upload", "audio", "pdf", "stt", "mapping", "segment", "sections", "verify", "visualize", "merge", "index"];
 let previewTimer = 0;
 function previewTick() {
@@ -350,6 +431,7 @@ function previewTick() {
       else if (l.status === "running") {
         const p = Math.min(100, (l.progress ?? 0) + 4);
         Object.assign(l, { progress: p, stage: STAGES[Math.min(STAGES.length - 1, Math.floor((p / 100) * STAGES.length))] });
+        if (p > 50) l.models = PREVIEW_MODELS.slice(0, Math.min(PREVIEW_MODELS.length, 1 + Math.floor((p - 50) / 12)));
         if (p >= 100) l.status = /실패/.test(l.title) ? "failed" : "done";
         if (l.status === "failed") l.message = "무료 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 키를 하나 더 연결해 주세요.";
       }

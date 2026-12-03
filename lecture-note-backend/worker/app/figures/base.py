@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,14 +14,15 @@ class FigureError(Exception):
 
 
 def run_node(script: str, payload: dict, timeout: float = 60.0) -> str:
-    node = shutil.which("node")
+    node = os.environ.get("NODE_BINARY") or shutil.which("node")   # 데스크톱 앱은 함께 넣은 node 를 알려 준다
     if not node:
         raise FigureError("node 가 설치되어 있지 않음")
     if not (RENDER_DIR / "node_modules").exists():
         raise FigureError(f"{RENDER_DIR} 에서 npm install 을 먼저 실행해야 함")
     try:
         p = subprocess.run([node, script], cwd=RENDER_DIR, input=json.dumps(payload, ensure_ascii=False),
-                           capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8", timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired as e:
         raise FigureError(f"{script} 시간 초과") from e
     try:

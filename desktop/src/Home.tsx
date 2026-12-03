@@ -18,6 +18,7 @@ import {
 } from "./courses";
 import { duration, stageLabel, type Lecture } from "./lectures";
 import type { Setup } from "./setup";
+import { AiQuota, ModelStack, useEta } from "./AiBits";
 
 /* ---------- 공통 ---------- */
 
@@ -308,13 +309,13 @@ export function LmsImport({
 
 function CourseCard({
   course,
-  count,
+  lectures,
   onOpen,
   onEdit,
   onDelete,
 }: {
   course: Course;
-  count: number;
+  lectures: Lecture[];
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -351,8 +352,8 @@ function CourseCard({
         </span>
         <strong className="ccard__name">{course.name}</strong>
         <span className="ccard__foot">
-          <span>회차 {count}개</span>
-          <span>{count ? `처리 대기 ${count}개` : "아직 노트 없음"}</span>
+          <span>회차 {lectures.length}개</span>
+          <span>{cardState(lectures)}</span>
           <Icon name="arrow" />
         </span>
       </button>
@@ -400,6 +401,7 @@ export function Dashboard({
   onAdd,
   onImport,
   onOpen,
+  onOpenNote,
   onEdit,
   onDelete,
 }: {
@@ -412,6 +414,7 @@ export function Dashboard({
   onAdd: () => void;
   onImport: () => void;
   onOpen: (c: Course) => void;
+  onOpenNote: (l: Lecture) => void;
   onEdit: (c: Course) => void;
   onDelete: (c: Course) => void;
 }) {
@@ -447,7 +450,7 @@ export function Dashboard({
             <CourseCard
               key={c.id}
               course={c}
-              count={lectures.filter((l) => l.courseId === c.id).length}
+              lectures={lectures.filter((l) => l.courseId === c.id)}
               onOpen={() => onOpen(c)}
               onEdit={() => onEdit(c)}
               onDelete={() => onDelete(c)}
@@ -494,6 +497,7 @@ export function Dashboard({
       )}
 
       <h2 className="home__title">최근 올린 강의</h2>
+      {lectures.length > 0 && <AiQuota />}
       {lectures.length ? (
         <ul className="lrows">
           {[...lectures]
@@ -506,7 +510,8 @@ export function Dashboard({
                   <button
                     type="button"
                     className="lrow lrow--link"
-                    onClick={() => c && onOpen(c)}
+                    onClick={() => (l.status === "done" ? onOpenNote(l) : c && onOpen(c))}
+                    title={l.status === "done" ? "노트 열기" : undefined}
                     style={
                       {
                         "--c": colorOf(c?.color ?? "violet").c,
@@ -520,7 +525,9 @@ export function Dashboard({
                         {c?.name ?? "다른 학기 과목"} ·{" "}
                         {l.date.replace(/-/g, ".")}
                       </span>
+                      {l.status === "running" && <Progress l={l} />}
                     </span>
+                    <ModelStack models={l.models} live={l.status === "running"} />
                     <span className={`chip chip--${l.status}`}>
                       {l.status === "running" ? `${Math.floor(l.progress ?? 0)}%` : statusLabel[l.status]}
                     </span>
@@ -542,6 +549,17 @@ export function Dashboard({
   );
 }
 
+/** 과목 카드 아랫줄: 만드는 중·실패가 있으면 그것을, 아니면 완성된 노트 수 */
+function cardState(list: Lecture[]) {
+  const n = (st: Lecture["status"]) => list.filter((l) => l.status === st).length;
+  const busy = n("running") + n("queued");
+  const failed = n("failed");
+  const done = n("done");
+  const parts = [busy && `만드는 중 ${busy}개`, failed && `실패 ${failed}개`].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
+  return done ? `노트 ${done}개 완성` : "아직 노트 없음";
+}
+
 /* ---------- 과목 한 개 ---------- */
 
 export const statusLabel: Record<Lecture["status"], string> = {
@@ -553,13 +571,18 @@ export const statusLabel: Record<Lecture["status"], string> = {
 
 /** 회차 줄 아래에 붙는 진행 상황: 단계·진행 막대, 멈췄으면 이유와 다시 하기 */
 function Progress({ l, onRetry }: { l: Lecture; onRetry?: (l: Lecture) => void }) {
+  const eta = useEta(l.id, l.progress, l.status === "running");
   if (l.status === "running" || l.status === "queued") {
     const pct = Math.max(2, Math.min(100, l.progress ?? 0));
     return (
       <span className="lprog">
         <span className="lprog__text">
-          {l.status === "queued" ? "노트 엔진이 켜지면 시작해요" : stageLabel(l.stage)}
-          {l.status === "running" && <em>{Math.floor(l.progress ?? 0)}%</em>}
+          {l.status === "queued" ? l.message || "노트 엔진이 켜지면 시작해요" : stageLabel(l.stage)}
+          {l.status === "running" && (
+            <em>
+              {Math.floor(l.progress ?? 0)}%{eta ? ` · 약 ${eta}분 남음` : ""}
+            </em>
+          )}
         </span>
         <span
           className="lprog__bar"
@@ -571,7 +594,7 @@ function Progress({ l, onRetry }: { l: Lecture; onRetry?: (l: Lecture) => void }
         >
           <i style={{ width: `${l.status === "queued" ? 0 : pct}%` }} />
         </span>
-        {l.message && <span className="lprog__note">{l.message}</span>}
+        {l.status === "running" && l.message && <span className="lprog__note">{l.message}</span>}
       </span>
     );
   }
@@ -596,6 +619,7 @@ export function CoursePage({
   onUpload,
   onRemove,
   onRetry,
+  onOpenNote,
   engine,
 }: {
   course: Course;
@@ -604,6 +628,7 @@ export function CoursePage({
   onUpload: () => void;
   onRemove: (l: Lecture) => void;
   onRetry: (l: Lecture) => void;
+  onOpenNote: (l: Lecture) => void;
   engine?: React.ReactNode;
 }) {
   const col = colorOf(course.color);
@@ -645,15 +670,23 @@ export function CoursePage({
         강의 회차 <span>{lectures.length}</span>
       </h2>
       {lectures.length > 0 && engine}
+      {lectures.length > 0 && <AiQuota />}
       {lectures.length > 0 && (
         <ul className="lrows">
           {[...lectures]
             .sort((a, b) => a.sessionNo - b.sessionNo)
             .map((l) => (
-              <li key={l.id} className="lrow">
+              <li key={l.id} className={`lrow${l.status === "done" ? " lrow--done" : ""}`}>
                 <span className="lrow__no">{l.sessionNo}</span>
                 <span className="lrow__main">
-                  <b>{l.title}</b>
+                  {l.status === "done" ? (
+                    <button type="button" className="lrow__open" onClick={() => onOpenNote(l)}>
+                      {l.title}
+                      <Icon name="arrow" />
+                    </button>
+                  ) : (
+                    <b>{l.title}</b>
+                  )}
                   <span>
                     {l.date.replace(/-/g, ".")}
                     {l.audio.seconds
@@ -663,6 +696,7 @@ export function CoursePage({
                   </span>
                   <Progress l={l} onRetry={onRetry} />
                 </span>
+                <ModelStack models={l.models} live={l.status === "running"} />
                 <span className={`chip chip--${l.status}`}>
                   {statusLabel[l.status]}
                 </span>

@@ -9,8 +9,12 @@ const { execFile } = require("node:child_process");
 const { Downloader } = require("./downloads.cjs");
 const { Services } = require("./services.cjs");
 const { Processor } = require("./processor.cjs");
+const { fetchQuota } = require("./quota.cjs");
 
 const DEV_URL = process.env.DASI_DEV_URL;
+
+// 설치본과 개발 버전이 강의 목록·노트 DB 를 섞어 쓰지 않게 데이터 폴더를 나눈다
+if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), "dasi"));
 
 function dataFile(name) {
   return path.join(app.getPath("userData"), name);
@@ -96,10 +100,12 @@ async function verifyAi(provider, key) {
   if (r.status === 400 && provider === "gemini") return fail("키가 맞지 않아요. 복사할 때 앞뒤가 빠지지 않았는지 확인해 주세요.");
   if (r.status === 429) {
     const last4 = await saveSecret(`ai.${provider}`, key);
+    services?.syncLlmKeys().catch(() => {});
     return { ok: true, last4, message: "키는 맞아요. 지금은 사용량 한도가 차 있어서 풀리면 쓰여요." };
   }
   if (r.status < 200 || r.status >= 300) return commonFailure(r, "키");
   const last4 = await saveSecret(`ai.${provider}`, key);
+  services?.syncLlmKeys().catch(() => {});
   return { ok: true, last4, message: "연결됐어요." };
 }
 
@@ -272,8 +278,11 @@ ipcMain.handle("setup:save", async (_e, patch) => {
   const next = { ...cur, ...patch, savedAt: new Date().toISOString() };
   await writeJson("setup.json", next);
   // 설정을 마쳤거나, 마친 뒤 워커에 넘기는 값이 바뀌면 워커를 다시 띄운다
-  const key = (x) => JSON.stringify([!!x.finished, x.stt, x.ai?.mode, x.ai?.free, x.ai?.existing]);
-  if (next.finished && key(cur) !== key(next)) scheduleWorker();
+  const key = (x) => JSON.stringify([!!x.finished, x.stt]);
+  const llmKey = (x) => JSON.stringify([x.ai?.mode === "existing", x.ai?.existing?.base]);
+  if (next.finished && !cur.finished) getServices().start();
+  else if (next.finished && llmKey(cur) !== llmKey(next)) getServices().restartLlm().catch((e) => console.error("[dasi] llm", e));
+  else if (next.finished && key(cur) !== key(next)) scheduleWorker();
   return next;
 });
 ipcMain.handle("courses:get", () => readJson("courses.json", []));
@@ -290,7 +299,10 @@ ipcMain.handle("secret:has", async (_e, name) => {
   const v = await loadSecret(name).catch(() => "");
   return v ? v.slice(-4) : "";
 });
-ipcMain.handle("secret:remove", (_e, name) => removeSecret(name));
+ipcMain.handle("secret:remove", async (_e, name) => {
+  await removeSecret(name);
+  if (String(name).startsWith("ai.")) services?.syncLlmKeys().catch(() => {});
+});
 ipcMain.handle("open:url", (_e, url) => {
   if (typeof url === "string" && /^https:\/\//.test(url)) return shell.openExternal(url);
 });
@@ -457,7 +469,8 @@ async function workerEnv() {
     STT_PROVIDER: s.stt?.mode === "api" ? "api" : "faster_whisper",
     WHISPER_DEVICE: s.stt?.mode === "cpu" ? "cpu" : "auto",
     // 검색을 이 PC에서 하기로 했어도 모델을 다 받기 전에는 가벼운 임시 방식으로 둔다
-    EMBEDDER: s.stt?.search === "api" ? "api" : done.has("embed") ? "bge_m3" : "hash",
+    // "외부 서비스로"도 아직 여기로 온다: 앱이 등록하는 무료 키에는 1024차원 임베딩이 없어 api 로 두면 색인이 실패한다
+    EMBEDDER: s.stt?.search !== "api" && done.has("embed") ? "bge_m3" : "hash",
     RERANKER: done.has("rerank") ? "bge" : "none",
   };
   const groq = await loadSecret("ai.groq").catch(() => "");
@@ -467,11 +480,6 @@ async function workerEnv() {
   }
   const gemini = await loadSecret("ai.gemini").catch(() => "");
   if (gemini) env.GEMINI_API_KEY = gemini;
-  if (s.ai?.mode === "existing" && s.ai.existing?.base) {
-    env.FREELLMAPI_BASE = s.ai.existing.base;
-    const k = await loadSecret("ai.freellmapi").catch(() => "");
-    if (k) env.FREELLMAPI_KEY = k;
-  }
   return env;
 }
 
@@ -487,8 +495,23 @@ async function internalSecret(name, make) {
 }
 const alnum = (n) => crypto.randomBytes(n).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, n);
 
+/** 무료 LLM 라우터 설정: 이미 띄운 freellmapi 를 쓰기로 했으면 그 주소, 아니면 앱에 넣은 것 + 사용자 무료 키 */
+async function llmConfig() {
+  const s = await readJson("setup.json", {});
+  if (s.ai?.mode === "existing" && s.ai.existing?.base) {
+    return { external: { base: s.ai.existing.base, key: await loadSecret("ai.freellmapi").catch(() => "") }, keys: {} };
+  }
+  const keys = {};
+  for (const p of ["gemini", "groq", "openrouter"]) keys[p] = await loadSecret(`ai.${p}`).catch(() => "");
+  return { keys };
+}
+
 async function engineSecrets() {
   return {
+    llmKey: await internalSecret("app.llmKey", () => crypto.randomBytes(32).toString("hex")),
+    llmAdmin: JSON.parse(
+      await internalSecret("app.llmAdmin", () => JSON.stringify({ email: "dasi@dasi.app", password: alnum(32) })),
+    ),
     dbPassword: await internalSecret("app.db", () => alnum(32)),
     jwt: await internalSecret("app.jwt", () => crypto.randomBytes(48).toString("base64")),
     integration: await internalSecret("app.integration", () => crypto.randomBytes(32).toString("base64")),
@@ -518,6 +541,7 @@ function getServices() {
       dataDir: path.join(app.getPath("userData"), "engine"),
       logDir: path.join(app.getPath("userData"), "logs"),
       secrets: engineSecrets,
+      llm: llmConfig,
       workerEnv,
     });
     services.on("state", (st) => {
@@ -537,6 +561,18 @@ function pptToPdf(src, dst) {
   });
 }
 
+/** 노트를 만들기 시작할 수 없는 이유. 준비됐으면 null */
+async function notReady() {
+  if (app.isPackaged) {
+    // 개발 PC 는 Hugging Face 캐시의 모델을 쓰므로 설치본에서만 본다
+    const s = await getDownloader().status();
+    const left = s.items.filter((x) => ["whisper", "cuda"].includes(x.id) && x.state !== "done");
+    if (left.length) return "받아쓰기 모델을 다 받으면 시작해요";
+  }
+  if (workerTimer || services?.status().worker.state !== "ready") return "노트 엔진이 켜지면 시작해요";
+  return null;
+}
+
 let processor;
 function getProcessor() {
   if (!processor) {
@@ -550,6 +586,7 @@ function getProcessor() {
         saveMap: (m) => writeJson("server-map.json", m),
       },
       account: localAccount,
+      notReady,
       lectureDir,
       pptToPdf,
     });
@@ -562,7 +599,10 @@ let workerTimer;
 function scheduleWorker(delay = 1500) {
   clearTimeout(workerTimer);
   workerTimer = setTimeout(async () => {
+    const mine = workerTimer;
     const ok = await getServices().restartWorker().catch((e) => console.error("[dasi] engine", e));
+    if (workerTimer !== mine) return; // 그사이 새로 예약됐다
+    workerTimer = null;
     if (ok === false) scheduleWorker(30_000); // 노트를 만드는 중이면 끝날 때까지 기다렸다가 다시
   }, delay);
 }
@@ -576,8 +616,60 @@ ipcMain.handle("worker:restart", async () => {
   return s.restartWorker();
 });
 ipcMain.handle("lecture:retry", (_e, id) => getProcessor().retry(id));
+/** 노트 보기: 실패하면 { error } 로 돌려 화면이 이유를 보여 준다 */
+const noteCall = (fn) => async (_e, id) => {
+  try {
+    return await fn(getProcessor(), id);
+  } catch (e) {
+    return { error: String(e?.message || e) };
+  }
+};
+ipcMain.handle("note:get", noteCall((p, id) => p.note(id)));
+ipcMain.handle("note:transcript", noteCall((p, id) => p.transcript(id)));
+ipcMain.handle("note:saveMd", async (e, id, name) => {
+  try {
+    const md = await getProcessor().markdown(id);
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const safe = String(name || "노트").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "노트";
+    const r = await dialog.showSaveDialog(win, {
+      title: "노트를 마크다운으로 저장",
+      defaultPath: path.join(app.getPath("documents"), `${safe}.md`),
+      filters: [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    await fs.writeFile(r.filePath, md, "utf8");
+    return { path: r.filePath };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("note:reveal", (_e, p) => {
+  if (typeof p === "string" && p.endsWith(".md")) shell.showItemInFolder(p);
+});
+
+/** 무료 AI 한도 요약. 라우터가 아직 안 켜졌으면 null */
+ipcMain.handle("ai:quota", async () => {
+  const info = services?.llmInfo;
+  if (!info?.base) return null;
+  try {
+    return await fetchQuota(info.base, info.key || "");
+  } catch (e) {
+    return { error: String(e?.message || e) };
+  }
+});
+
+// 두 번 켜면 같은 DB 를 두 앱이 잡으므로, 이미 켜져 있으면 그 창을 앞으로 가져온다
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on("second-instance", () => {
+  const w = BrowserWindow.getAllWindows()[0];
+  if (!w) return;
+  if (w.isMinimized()) w.restore();
+  w.focus();
+});
 
 app.whenReady().then(async () => {
+  if (!first) return;
   createWindow();
   if ((await readJson("setup.json", {})).finished) getServices().start();
   app.on("activate", () => {

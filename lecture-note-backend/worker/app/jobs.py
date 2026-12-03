@@ -12,7 +12,7 @@ import httpx
 from . import db, rag
 from .config import Settings, get_settings
 from .embed import get_embedder
-from .llm import LLM, get_llm
+from .llm import LLM, Usage, current_usage, get_llm
 from .mapping import map_slides
 from .notes.pipeline import NoteContext, NoteOptions, NotePipeline
 from .pdf import process_pdf, render_slides
@@ -43,15 +43,18 @@ class JobRequest:
 class Reporter:
     """서버 PATCH /internal/jobs/{id} 로 진행 상황을 보낸다. 실패해도 작업은 계속한다."""
 
-    def __init__(self, s: Settings, job_id: int):
+    def __init__(self, s: Settings, job_id: int, usage: Usage | None = None):
         self.url = f"{s.server_url.rstrip('/')}/internal/jobs/{job_id}"
         self.headers = {"X-Internal-Token": s.internal_token}
         self._last = (0.0, -1.0)
+        self.usage = usage
+        self._sent_usage = 0
 
     async def send(self, status: str | None = None, stage: str | None = None, progress: float | None = None,
                    message: str | None = None, *, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and status is None and progress is not None:
+        fresh_models = self.usage is not None and self.usage.version != self._sent_usage
+        if not force and not fresh_models and status is None and progress is not None:
             t, p = self._last
             if now - t < 3 and progress - p < 0.02:
                 return  # 너무 잦은 보고는 생략
@@ -59,6 +62,9 @@ class Reporter:
             self._last = (now, progress)
         body = {k: v for k, v in {"status": status, "stage": stage, "progress": progress,
                                   "message": message}.items() if v is not None}
+        if fresh_models or (force and self.usage is not None):
+            body["models"] = self.usage.as_list()
+            self._sent_usage = self.usage.version
         try:
             async with httpx.AsyncClient(timeout=10) as c:
                 await c.patch(self.url, json=body, headers=self.headers)
@@ -76,7 +82,11 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
                   reporter: Reporter | None = None) -> dict:
     s = settings or get_settings()
     llm = llm or get_llm()
-    rep = reporter or Reporter(s, req.jobId)
+    usage = Usage()
+    current_usage.set(usage)  # 이 작업(과 여기서 만든 태스크·스레드)에서 부른 LLM 이 여기에 쌓인다
+    rep = reporter or Reporter(s, req.jobId, usage)
+    if getattr(rep, "usage", usage) is None:
+        rep.usage = usage
     loop = asyncio.get_running_loop()
     opts = req.options or {}
     local_only = not bool(opts.get("allowExternalLlm", True))
@@ -182,6 +192,13 @@ class JobQueue:
         if self._task:
             self._task.cancel()
 
+    def known_ids(self) -> list[int]:
+        """지금 처리 중이거나 줄 선 작업 id"""
+        ids = [r.jobId for r in list(self.q._queue)]  # noqa: SLF001 - asyncio.Queue 는 들여다보는 API 가 없다
+        if self.current:
+            ids.insert(0, self.current.jobId)
+        return ids
+
     async def submit(self, req: JobRequest) -> int:
         await self.q.put(req)
         return self.q.qsize()
@@ -195,3 +212,27 @@ class JobQueue:
             finally:
                 self.current = None
                 self.q.task_done()
+
+
+async def release_orphans(queue: JobQueue, s: Settings | None = None, *, tries: int = 60, wait: float = 5.0) -> int | None:
+    """워커가 새로 켜지면 이전 워커가 하던 작업은 메모리와 함께 사라졌다.
+    서버에 지금 아는 작업 id 를 알려 나머지 '진행 중' 작업을 실패로 정리하게 한다(다시 하기가 막히지 않게).
+    서버가 아직 안 떴으면 잠시 뒤 다시 시도한다."""
+    s = s or get_settings()
+    url = f"{s.server_url.rstrip('/')}/internal/jobs/abandon"
+    for i in range(tries):
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.post(url, json={"keep": queue.known_ids()}, headers={"X-Internal-Token": s.internal_token})
+            if r.status_code < 400:
+                n = r.json().get("failed", 0)
+                if n:
+                    log.info("이전 워커가 남긴 작업 %s개를 실패로 정리했다", n)
+                return n
+            if r.status_code in (401, 403, 404):
+                log.warning("orphan cleanup refused: HTTP %s", r.status_code)
+                return None
+        except httpx.HTTPError:
+            pass
+        await asyncio.sleep(wait)
+    return None

@@ -7,10 +7,10 @@ export function Done({ s, go }: { s: Setup; go: (step: number) => void }) {
   const free = Object.entries(s.ai.free).filter(([, v]) => v).map(([k]) => aiName[k]);
   const ai =
     s.ai.mode === "free"
-      ? `무료 · ${free.length}곳 (${free.join(", ")})`
+      ? `무료 · 앱에 든 freellmapi${free.length ? ` + ${free.join(", ")}` : " (키 없이)"}`
       : s.ai.mode === "paid"
         ? `유료 키 · ${aiName[s.ai.paid?.provider ?? ""] ?? ""}`
-        : `freellmapi · ${s.ai.existing?.base ?? ""}`;
+        : `직접 띄운 freellmapi · ${s.ai.existing?.base ?? ""}`;
   const stt = sttName[s.stt.mode ?? recommendStt(s.hw)];
   const rows = [
     { step: 2, label: "AI 연결", value: ai, ok: true },

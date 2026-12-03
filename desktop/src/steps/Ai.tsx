@@ -48,25 +48,27 @@ export function Ai({ s, set }: StepProps) {
     <>
       <div className="choices" role="radiogroup" aria-label="AI 연결 방식">
         <Choice name="무료 AI로 시작" tag="추천" on={ai.mode === "free"} onPick={() => mode("free")}>
-          무료 사용량이 있는 곳 여러 개를 묶어 써요. 한 곳이 하루 한도를 다 쓰면 다음 곳으로 넘어가요.
+          앱에 든 freellmapi가 무료 AI 여러 곳을 묶어 써요. 키 없이 바로 시작하고, 키를 더 넣으면 그만큼 덜 막혀요.
         </Choice>
         <Choice name="내 유료 API 키" on={ai.mode === "paid"} onPick={() => mode("paid")}>
           OpenAI, Anthropic 같은 곳에 결제해 둔 키가 있으면 그걸로 정리해요.
         </Choice>
         <Choice name="이미 쓰는 freellmapi" on={ai.mode === "existing"} onPick={() => mode("existing")}>
-          다른 PC나 Docker에 freellmapi를 띄워 두었다면 그 주소로 연결해요.
+          앱에 든 것 대신, 다른 PC나 Docker에 직접 띄운 freellmapi 주소로 연결해요.
         </Choice>
       </div>
 
       {ai.mode === "free" && (
         <div className="panel">
           <div className="panel__head">
-            <h2 className="panel__title">무료 키 넣기</h2>
-            <span className={`count${count ? " is-ok" : ""}`}>{count}곳 연결됨</span>
+            <h2 className="panel__title">
+              무료 키 더하기 <em>선택</em>
+            </h2>
+            <span className={`count${count ? " is-ok" : ""}`}>{count ? `${count}곳 더함` : "키 없이 시작"}</span>
           </div>
           <p className="panel__lede">
-            한 곳만 넣어도 시작할 수 있어요. 무료 한도가 있어서 하루에 여러 회차를 만들면 나중 회차가 늦어질 수 있어요.
-            2~3곳을 넣어 두면 덜 막혀요.
+            키가 없어도 앱에 든 freellmapi가 키 없이 쓰는 무료 AI로 노트를 만들어요. 다만 그런 곳은 느리거나 자주 막혀요.
+            아래 키를 넣으면 freellmapi에 함께 등록돼서 돌려 쓰고, 한 곳이 한도를 다 쓰면 다음 곳으로 넘어가요. 나중에 설정에서 더해도 돼요.
           </p>
           <ul className="providers">
             {free.map((p) => (

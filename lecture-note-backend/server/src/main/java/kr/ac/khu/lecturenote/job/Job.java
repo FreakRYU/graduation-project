@@ -9,7 +9,9 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -47,6 +49,11 @@ public class Job {
     @Column(nullable = false)
     private Map<String, Object> options = new HashMap<>();
 
+    /** 노트를 쓰는 데 답한 LLM. 워커가 지금까지 쓴 목록 전체를 보내므로 통째로 바꾼다 */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false)
+    private List<Map<String, Object>> models = new ArrayList<>();
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -70,7 +77,15 @@ public class Job {
     }
 
     public void update(Status newStatus, String stage, Float progress, String message) {
+        update(newStatus, stage, progress, message, null);
+    }
+
+    public void update(Status newStatus, String stage, Float progress, String message,
+                       List<Map<String, Object>> models) {
         Instant now = Instant.now();
+        if (models != null) {
+            this.models = new ArrayList<>(models.subList(0, Math.min(models.size(), 30)));
+        }
         if (newStatus != null) {
             if (newStatus == Status.RUNNING && startedAt == null) {
                 startedAt = now;
@@ -114,6 +129,10 @@ public class Job {
 
     public String getMessage() {
         return message;
+    }
+
+    public List<Map<String, Object>> getModels() {
+        return models;
     }
 
     public Map<String, Object> getOptions() {

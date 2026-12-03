@@ -25,6 +25,7 @@ class Processor extends EventEmitter {
    *            map: () => Promise<any>, saveMap: (m: any) => Promise<void> },
    *   account: (fresh?: boolean) => Promise<{ email: string, password: string, name: string }>,
    *   lectureDir: (id: string) => string,
+   *   notReady?: () => Promise<string | null>,
    *   pptToPdf?: (src: string, dst: string) => Promise<boolean>,
    * }} o
    */
@@ -99,7 +100,8 @@ class Processor extends EventEmitter {
       } catch {}
       throw new ApiError(r.status, msg || `서버가 ${r.status} 로 답했어요.`);
     }
-    return r.status === 204 ? null : r.json();
+    if (r.status === 204) return null;
+    return /json/.test(r.headers.get("content-type") || "") ? r.json() : r.text();
   }
 
   // ---------- 돌리기 ----------
@@ -116,7 +118,13 @@ class Processor extends EventEmitter {
     try {
       if (!this.o.serverUrl()) return;
       const list = await this.o.store.lectures();
-      for (const l of list.filter((x) => x.status === "queued")) await this.upload(l);
+      const queued = list.filter((x) => x.status === "queued");
+      // 받아쓰기 모델을 아직 다 못 받았거나 워커가 켜지는 중이면 올리지 않고 기다린다
+      const why = queued.length && this.o.notReady ? await this.o.notReady() : null;
+      for (const l of queued) {
+        if (!why) await this.upload(l);
+        else if (l.message !== why) await this.patch(l.id, { message: why });
+      }
       for (const l of (await this.o.store.lectures()).filter((x) => x.status === "running" && x.server?.jobId)) await this.poll(l);
       again = (await this.o.store.lectures()).some((x) => x.status === "running" || x.status === "queued");
     } catch (e) {
@@ -174,6 +182,15 @@ class Processor extends EventEmitter {
       try {
         dto = await this.api("POST", `/api/courses/${courseId}/lectures`, fd);
       } catch (e) {
+        // 서버가 이 과목을 모르면(엔진 DB 를 새로 만든 경우) 기억을 지우고 다음 차례에 과목부터 다시 만든다
+        if (e.status === 404) {
+          const map = await this.o.store.map();
+          if (map.courses?.[l.courseId] === courseId) {
+            delete map.courses[l.courseId];
+            await this.o.store.saveMap(map);
+          }
+          throw Object.assign(new ApiError(0, "과목을 서버에 다시 만들어요."), { status: 0 });
+        }
         // 지난번에 서버가 받았는데 앱이 기록하지 못한 경우: 그 회차를 이어서 쓴다
         if (e.status !== 409) throw e;
         const all = await this.api("GET", `/api/courses/${courseId}/lectures`);
@@ -192,6 +209,7 @@ class Processor extends EventEmitter {
         status: job ? "running" : "failed",
         stage: job?.stage || "queued",
         progress: pct(job?.progress),
+        models: models(job?.models),
         message: job ? note : "서버가 노트 만들기를 시작하지 않았어요.",
         audio: { ...l.audio, path: "" },
         ...(l.material ? { material: { ...l.material, path: "" } } : {}),
@@ -208,25 +226,68 @@ class Processor extends EventEmitter {
     try {
       const j = await this.api("GET", `/api/jobs/${l.server.jobId}`);
       const status = j.status === "DONE" ? "done" : j.status === "FAILED" ? "failed" : "running";
+      // 앱(엔진)이 꺼지는 바람에 멈춘 작업은 한 번만 저절로 다시 시작한다. 또 멈추면 사용자에게 맡긴다
+      if (status === "failed" && /ENGINE_RESTARTED/.test(j.message || "") && !l.resumed) return this.retry(l.id, { auto: true });
       const keep = l.message && status !== "failed" ? l.message : undefined;
-      await this.patch(l.id, { status, stage: j.stage, progress: pct(j.progress), message: status === "failed" ? friendly(j.message) : keep });
+      await this.patch(l.id, {
+        status,
+        stage: j.stage,
+        progress: pct(j.progress),
+        models: models(j.models) ?? l.models,
+        message: status === "failed" ? friendly(j.message) : keep,
+      });
     } catch (e) {
       if (e.status === 404) await this.patch(l.id, { status: "failed", message: "서버에서 이 작업을 찾지 못했어요. 다시 시도해 주세요." });
     }
   }
 
-  async retry(id) {
+  async retry(id, { auto = false } = {}) {
     const l = (await this.o.store.lectures()).find((x) => x.id === id);
     if (!l) return;
     if (l.server?.lectureId) {
       try {
         const job = await this.api("POST", `/api/lectures/${l.server.lectureId}/jobs`, { ...l.options });
-        await this.patch(id, { status: "running", stage: job.stage || "queued", progress: 0, message: undefined, server: { ...l.server, jobId: job.id } });
+        await this.patch(id, { status: "running", stage: job.stage || "queued", progress: 0, models: [], message: auto ? "앱이 꺼져 멈췄던 작업을 이어서 다시 만들고 있어요." : undefined, resumed: auto, server: { ...l.server, jobId: job.id } });
       } catch (e) {
         await this.patch(id, { status: "failed", message: friendly(e) });
       }
     } else await this.patch(id, { status: "queued", message: undefined });
     this.kick();
+  }
+
+  /** 다 만든 노트. 슬라이드·그림 주소는 앱이 바로 띄울 수 있게 엔진 주소를 붙인다 */
+  async note(id) {
+    const l = (await this.o.store.lectures()).find((x) => x.id === id);
+    if (!l?.server?.lectureId) throw new ApiError(404, "이 강의의 노트를 엔진에서 찾지 못했어요.");
+    const n = await this.api("GET", `/api/lectures/${l.server.lectureId}/note`);
+    const base = this.o.serverUrl();
+    const abs = (u) => (u && u.startsWith("/") ? base + u : u || null);
+    return {
+      summaryMd: n.summaryMd || "",
+      figureMode: n.figureMode,
+      sections: (n.sections || []).map((s) => ({
+        ord: s.ord,
+        title: s.title,
+        startSec: s.startSec,
+        endSec: s.endSec,
+        markdown: s.markdown || "",
+        figureUrl: abs(s.figureUrl),
+        slides: (s.slides || []).map((x) => ({ page: x.page, startSec: x.startSec, endSec: x.endSec, imageUrl: abs(x.imageUrl) })),
+      })),
+    };
+  }
+
+  async transcript(id) {
+    const l = (await this.o.store.lectures()).find((x) => x.id === id);
+    if (!l?.server?.lectureId) throw new ApiError(404, "이 강의의 받아쓴 글을 찾지 못했어요.");
+    return this.api("GET", `/api/lectures/${l.server.lectureId}/transcript`);
+  }
+
+  /** 마크다운 원문. 엔진 주소가 바뀌면 깨지므로 슬라이드·그림 링크는 넣지 않는다 */
+  async markdown(id) {
+    const l = (await this.o.store.lectures()).find((x) => x.id === id);
+    if (!l?.server?.lectureId) throw new ApiError(404, "이 강의의 노트를 엔진에서 찾지 못했어요.");
+    return this.api("GET", `/api/lectures/${l.server.lectureId}/export/markdown?target=markdown&slides=false&figures=false`);
   }
 
   /** 앱에서 강의·과목을 지울 때 서버 쪽도 지운다(실패해도 앱 쪽은 지운다) */
@@ -244,13 +305,24 @@ class Processor extends EventEmitter {
   }
 }
 
+/** 서버가 준 "노트를 쓴 모델" 목록을 앱에 저장할 모양으로(모르면 undefined) */
+function models(v) {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .filter((m) => m && typeof m.model === "string")
+    .slice(0, 30)
+    .map((m) => ({ provider: String(m.provider || ""), model: m.model, calls: Number(m.calls) || 0 }));
+}
+
 /** 서버는 진행을 0~1 로 준다. 화면은 0~100 */
 const pct = (v) => Math.round(Math.max(0, Math.min(1, Number(v) || 0)) * 100);
 
 function friendly(e) {
   const m = String(e?.message ?? e ?? "");
-  if (/RateLimit|429|quota/i.test(m)) return "무료 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 키를 하나 더 연결해 주세요.";
+  // 429 는 낱말로만 본다(ffmpeg 종료 코드 4294967294 같은 숫자에 걸리지 않게)
+  if (/RateLimit|\b429\b|quota/i.test(m)) return "무료 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 키를 하나 더 연결해 주세요.";
   if (/out of memory|CUDA/i.test(m)) return "그래픽카드 메모리가 모자랐어요. 설정에서 받아쓰기를 CPU나 API로 바꿔 보세요.";
+  if (/ENGINE_RESTARTED/.test(m)) return "앱이 꺼지는 바람에 노트 만들기가 멈췄어요. 다시 시도해 주세요.";
   if (/전사 결과가 비어/.test(m)) return "녹음에서 말소리를 찾지 못했어요. 무음 파일인지 확인해 주세요.";
   if (/No deployments|no healthy deployments|API key|AuthenticationError/i.test(m)) return "AI 연결이 안 돼요. 설정의 AI 연결에서 키를 확인해 주세요.";
   return m.slice(0, 300) || "처리하다가 멈췄어요.";

@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -27,6 +28,54 @@ class LLMError(RuntimeError):
 class LLM(Protocol):
     async def chat(self, task: str, messages: Messages, *, json_mode: bool = False,
                    temperature: float = 0.2, local_only: bool = False) -> str: ...
+
+
+# ---------------------------------------------------------------- 어떤 모델이 답했나
+
+class Usage:
+    """작업 하나에서 답한 모델과 횟수. run_job 이 ContextVar 로 걸어 두면 chat() 이 채운다."""
+
+    def __init__(self):
+        self._calls: dict[tuple[str, str], int] = {}
+        self.version = 0  # 바뀔 때마다 1씩 늘어 보고할 때가 됐는지 알 수 있다
+
+    def add(self, provider: str, model: str) -> None:
+        k = (provider or "unknown", model or "unknown")
+        self._calls[k] = self._calls.get(k, 0) + 1
+        self.version += 1
+
+    def as_list(self) -> list[dict]:
+        rows = sorted(self._calls.items(), key=lambda kv: (-kv[1], kv[0]))
+        return [{"provider": p, "model": m, "calls": n} for (p, m), n in rows]
+
+
+current_usage: ContextVar[Usage | None] = ContextVar("llm_usage", default=None)
+
+
+def who_answered(resp: Any, deployment_model: str) -> tuple[str, str]:
+    """응답에서 실제로 답한 공급자·모델을 꺼낸다.
+
+    freellmapi 는 X-Routed-Via: <platform>/<model> 헤더로 알려 준다(LiteLLM 은 llm_provider- 를 붙여 넘긴다).
+    헤더가 없으면 응답의 model, 그것도 없으면 배포 설정의 "공급자/모델" 을 쓴다.
+    """
+    hidden = getattr(resp, "_hidden_params", None) or {}
+    headers = hidden.get("additional_headers") or hidden.get("headers") or {}
+    via = ""
+    for k, v in (headers.items() if isinstance(headers, dict) else []):
+        if str(k).lower().endswith("x-routed-via"):
+            via = str(v)
+            break
+    if via and "/" in via and via not in ("cache", "idempotency"):
+        provider, model = via.split("/", 1)
+        return provider, model
+    model = str(getattr(resp, "model", "") or "")
+    if "/" in deployment_model and not deployment_model.startswith("openai/auto"):
+        provider = deployment_model.split("/", 1)[0].replace("ollama_chat", "ollama")
+        return provider, model.split("/", 1)[-1] or deployment_model.split("/", 1)[1]
+    if "/" in model:
+        provider, model = model.split("/", 1)
+        return provider, model
+    return "freellmapi", model or "auto"
 
 
 # ---------------------------------------------------------------- LiteLLM
@@ -100,6 +149,12 @@ class GatewayLLM:
                                   num_retries=config.router_settings.get("num_retries", 1),
                                   timeout=config.router_settings.get("timeout", timeout))
 
+    def _deployment_model(self, group: str) -> str:
+        for m in self.config.model_list:
+            if m["model_name"] == group:
+                return str(m["litellm_params"].get("model", ""))
+        return ""
+
     def describe(self) -> dict:
         return {"groups": sorted(self.config.groups), "fallbacks": self.config.fallbacks,
                 "tasks": self.config.tasks, "local_group": self.config.local_group,
@@ -133,12 +188,26 @@ class GatewayLLM:
         if local_only:
             kwargs["fallbacks"] = []  # 외부 그룹으로 넘어가지 않게 한다
         try:
-            resp = await self._router.acompletion(model=group, messages=messages, **kwargs)
+            try:
+                resp = await self._router.acompletion(model=group, messages=messages, **kwargs)
+            except Exception as e:
+                # 키 없이 쓰는 무료 공급자는 대부분 response_format 을 못 받는다. 그 때문에 막혔으면
+                # 옵션 없이 한 번 더 묻는다(응답의 JSON 은 parse_json 이 글 속에서 찾아낸다)
+                if "response_format" not in kwargs or "response_format" not in str(e):
+                    raise
+                log.info("llm task=%s: response_format 을 받는 모델이 없어 옵션 없이 다시 묻는다", task)
+                kwargs.pop("response_format")
+                resp = await self._router.acompletion(model=group, messages=messages, **kwargs)
         except Exception as e:  # litellm 예외 종류가 많아 한 번에 감싼다
             raise LLMError(f"LLM call failed (task={task}, group={group}): {e}") from e
         content = resp.choices[0].message.content or ""
-        used = getattr(resp, "model", group)
-        log.info("llm task=%s group=%s model=%s chars=%d", task, group, used, len(content))
+        hidden = getattr(resp, "_hidden_params", None) or {}
+        deployment = str((hidden.get("litellm_model_name") or hidden.get("model") or ""))
+        provider, used = who_answered(resp, deployment or self._deployment_model(group))
+        usage = current_usage.get()
+        if usage is not None:
+            usage.add(provider, used)
+        log.info("llm task=%s group=%s via=%s/%s chars=%d", task, group, provider, used, len(content))
         return strip_think(content)
 
 

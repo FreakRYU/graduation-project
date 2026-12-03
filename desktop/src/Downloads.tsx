@@ -68,14 +68,15 @@ export function Engine() {
   const w = useWorker();
   if (!w) return null;
   const h = w.worker.health;
-  const step = w.pg.state !== "ready" ? "노트 저장소" : w.server.state !== "ready" ? "노트 서버" : "AI 워커";
+  const step =
+    w.llm.state !== "ready" ? "무료 AI 연결" : w.pg.state !== "ready" ? "노트 저장소" : w.server.state !== "ready" ? "노트 서버" : "AI 워커";
   const text = {
     off: "꺼져 있어요",
     starting: `켜는 중이에요 · ${step} 준비 중`,
     ready: h?.stt === "api" ? "준비됐어요 · 받아쓰기는 API로 해요" : "준비됐어요 · 받은 모델로 이 PC에서 받아써요",
     failed: "켜지 못했어요",
   }[w.state];
-  const error = w.pg.error || w.server.error || w.worker.error;
+  const error = w.llm.error || w.pg.error || w.server.error || w.worker.error;
   return (
     <div className={`engine is-${w.state}`} role="status">
       <span className="engine__dot" aria-hidden="true" />

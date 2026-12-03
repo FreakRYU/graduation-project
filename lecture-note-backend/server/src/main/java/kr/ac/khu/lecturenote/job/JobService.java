@@ -1,6 +1,8 @@
 package kr.ac.khu.lecturenote.job;
 
+import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import kr.ac.khu.lecturenote.common.ApiException;
 import kr.ac.khu.lecturenote.lecture.Lecture;
@@ -53,12 +55,17 @@ public class JobService {
 
     /** 워커가 보내는 진행 상황 반영. 회차 상태도 함께 바꾼다. */
     public Job applyUpdate(long jobId, Job.Status status, String stage, Float progress, String message) {
+        return applyUpdate(jobId, status, stage, progress, message, null);
+    }
+
+    public Job applyUpdate(long jobId, Job.Status status, String stage, Float progress, String message,
+                           List<Map<String, Object>> models) {
         return tx.execute(s -> {
             Job job = jobs.findById(jobId).orElseThrow(() -> ApiException.notFound("job"));
             if (job.getStatus().terminal()) {
                 return job; // 끝난 작업에 늦게 도착한 업데이트는 무시
             }
-            job.update(status, stage, progress, message);
+            job.update(status, stage, progress, message, models);
             if (status != null) {
                 lectures.findById(job.getLectureId()).ifPresent(l -> {
                     switch (status) {
@@ -70,5 +77,19 @@ public class JobService {
             }
             return job;
         });
+    }
+
+    /**
+     * 워커가 새로 켜졌을 때 부른다. 워커 큐는 메모리에만 있어서, 워커가 모르는(keep 에 없는) 진행 중 작업은
+     * 더 이상 아무도 처리하지 않는다. 그런 작업을 FAILED 로 바꿔 다시 시작할 수 있게 한다.
+     */
+    public int abandonUnknown(Collection<Long> keep, String message) {
+        List<Long> ids = tx.execute(s -> jobs.findByStatusIn(EnumSet.of(Job.Status.QUEUED, Job.Status.RUNNING)).stream()
+                .map(Job::getId).filter(id -> keep == null || !keep.contains(id)).toList());
+        for (Long id : ids) {
+            log.info("job {} abandoned: worker restarted without it", id);
+            applyUpdate(id, Job.Status.FAILED, null, null, message);
+        }
+        return ids.size();
     }
 }

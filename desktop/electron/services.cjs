@@ -1,4 +1,5 @@
-// 노트를 만드는 데 필요한 세 프로그램을 띄우고 끈다. 순서: 내장 Postgres → 서버(Java) → AI 워커(Python)
+// 노트를 만드는 데 필요한 프로그램을 띄우고 끈다.
+// 순서: 내장 Postgres → 서버(Java) → AI 워커(Python). 무료 LLM 라우터(freellmapi)는 Postgres 와 함께 먼저 띄운다
 // - 모두 127.0.0.1 의 빈 포트에. 서버·워커 사이 내부 토큰은 실행할 때마다 새로 만든다
 // - 출력은 logs/<이름>.log 에 남긴다
 // Electron 에 기대지 않는 순수 Node 모듈이라 따로 시험할 수 있다.
@@ -6,9 +7,11 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const net = require("node:net");
+const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 const { EventEmitter } = require("node:events");
+const { locateFreellm, freellmEnv, FreellmClient } = require("./freellm.cjs");
 
 const LOG_MAX = 5 * 1024 * 1024;
 const win = process.platform === "win32";
@@ -32,6 +35,22 @@ const exists = (p) => {
     return false;
   }
 };
+
+/**
+ * Microsoft Store 판 Python(과 그 위에 만든 venv)인가.
+ * 이 Python 이 띄운 프로세스는 AppData 아래를 패키지 전용 사본으로 보므로(파일 시스템 가상화),
+ * 서버(Java)가 AppData 에 쓴 녹음을 워커가 보지 못한다. 설치본은 Python 을 함께 넣으므로 개발 PC 에서만 생긴다.
+ */
+function isStorePython(python) {
+  if (!win || !python) return false;
+  if (/WindowsApps|PythonSoftwareFoundation/i.test(python)) return true;
+  try {
+    const cfg = fs.readFileSync(path.join(path.dirname(path.dirname(python)), "pyvenv.cfg"), "utf8");
+    return /WindowsApps|PythonSoftwareFoundation/i.test(cfg);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 실행 파일 찾기.
@@ -61,8 +80,17 @@ function locate({ resourcesPath, appDir }) {
   const javas = [];
   if (resourcesPath) javas.push(path.join(resourcesPath, "jre", "bin", win ? "java.exe" : "java"));
   if (process.env.JAVA_HOME) javas.push(path.join(process.env.JAVA_HOME, "bin", win ? "java.exe" : "java"));
+  const node = resourcesPath && path.join(resourcesPath, "node", win ? "node.exe" : "bin/node");
+  out.nodeBin = node && exists(node) ? node : null;
   out.java = javas.find(exists) || "java"; // 개발 PC 는 PATH 의 java
   return out;
+}
+
+/** 파이썬을 띄울 환경. 사용자 PC 에 깔린 다른 파이썬 설정이 섞이지 않게 한다 */
+function pyEnv(extra) {
+  const env = { ...process.env, PYTHONUTF8: "1", PYTHONNOUSERSITE: "1", ...extra };
+  for (const k of Object.keys(env)) if (/^(PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|VIRTUAL_ENV)$/i.test(k)) delete env[k];
+  return env;
 }
 
 /** 자식 프로세스 하나: 띄우기, 로그, 준비 확인, 끄기 */
@@ -167,7 +195,9 @@ async function httpOk(url) {
 class Services extends EventEmitter {
   /**
    * @param {{ resourcesPath?: string, appDir: string, dataDir: string, logDir: string,
-   *   secrets: () => Promise<{ dbPassword: string, jwt: string, integration: string }>,
+   *   secrets: () => Promise<{ dbPassword: string, jwt: string, integration: string,
+   *                            llmKey: string, llmAdmin: { email: string, password: string } }>,
+   *   llm: () => Promise<{ external?: { base: string, key?: string }, keys: Record<string, string> }>,
    *   workerEnv: () => Promise<Record<string,string>> }} o
    */
   constructor(o) {
@@ -177,6 +207,9 @@ class Services extends EventEmitter {
     this.pg = new Proc("postgres", o.logDir, emit);
     this.server = new Proc("server", o.logDir, emit);
     this.worker = new Proc("worker", o.logDir, emit);
+    this.llm = new Proc("freellmapi", o.logDir, emit);
+    this.llmInfo = null; // { base, key, external }
+    this.llmClient = null;
     this.ports = null;
     this.token = null;
     this.starting = null;
@@ -184,7 +217,7 @@ class Services extends EventEmitter {
 
   status() {
     const pick = (p) => ({ state: p.s.state, error: p.s.error });
-    const all = [this.pg, this.server, this.worker];
+    const all = [this.pg, this.server, this.worker, this.llm];
     const state = all.every((p) => p.s.state === "ready")
       ? "ready"
       : all.some((p) => p.s.state === "failed" || p.s.state === "missing")
@@ -192,7 +225,13 @@ class Services extends EventEmitter {
         : this.starting || all.some((p) => p.s.state === "starting")
           ? "starting"
           : "off";
-    return { state, pg: pick(this.pg), server: pick(this.server), worker: { ...pick(this.worker), health: this.worker.s.health } };
+    return {
+      state,
+      pg: pick(this.pg),
+      server: pick(this.server),
+      llm: { ...pick(this.llm), external: !!this.llmInfo?.external, providers: this.llm.s.providers },
+      worker: { ...pick(this.worker), health: this.worker.s.health },
+    };
   }
 
   /** 서버 주소. 준비되지 않았으면 null */
@@ -215,17 +254,27 @@ class Services extends EventEmitter {
       this.server.set({ state: "missing", error: "서버 파일을 찾지 못했어요. 앱을 다시 설치해 주세요." });
       return this.status();
     }
+    const appData = process.env.LOCALAPPDATA && path.dirname(process.env.LOCALAPPDATA);
+    if (isStorePython(where.worker.python) && appData && this.o.dataDir.toLowerCase().startsWith(appData.toLowerCase())) {
+      const alt = process.env.DASI_ENGINE_DIR || path.join(os.homedir(), ".dasi-dev", "engine");
+      console.warn(`[dasi] 워커 Python 이 Microsoft Store 판이라 AppData 를 따로 봐요. 엔진 데이터를 ${alt} 에 둡니다.`);
+      this.o.dataDir = alt;
+    }
     const sec = await this.o.secrets();
     if (!this.ports) this.ports = { server: await freePort(), worker: await freePort() };
     if (!this.token) this.token = crypto.randomBytes(24).toString("hex");
     const storage = path.join(this.o.dataDir, "storage");
     await fsp.mkdir(storage, { recursive: true });
 
+    // 0) 무료 LLM 라우터: Postgres·서버를 띄우는 동안 같이 켠다
+    const llmReady = this.llm.s.state === "ready" ? Promise.resolve() : this.startLlm(sec).catch((e) => this.llm.set({ state: "failed", error: String(e.message || e) }));
+
     // 1) Postgres
     if (this.pg.s.state !== "ready") {
       this.pg.set({ state: "starting", error: undefined });
       let ready = null;
-      this.pg.spawn(where.worker.python, ["scripts/desktop_postgres.py", "--data", path.join(this.o.dataDir, "pg"), "--password", sec.dbPassword], { cwd: where.worker.dir, env: { ...process.env, PYTHONUTF8: "1" } }, {
+      // detached: 앱이 강제로 꺼져도 함께 죽지 않고, stdin 이 닫힌 것을 보고 Postgres 를 멈춘 뒤 끝난다
+      this.pg.spawn(where.worker.python, ["scripts/desktop_postgres.py", "--data", path.join(this.o.dataDir, "pg"), "--password", sec.dbPassword], { cwd: where.worker.dir, env: pyEnv(), detached: win }, {
         stdin: "pipe",
         onLine: (l) => {
           if (l.startsWith("READY ")) ready = JSON.parse(l.slice(6));
@@ -263,7 +312,8 @@ class Services extends EventEmitter {
       this.server.set({ state: "ready" });
     }
 
-    // 3) 워커
+    // 3) 워커 (LLM 라우터 주소·키가 필요하다)
+    await llmReady;
     if (this.worker.s.state !== "ready") await this.startWorker(where, storage, sec);
     return this.status();
   }
@@ -273,21 +323,79 @@ class Services extends EventEmitter {
     storage = storage || path.join(this.o.dataDir, "storage");
     sec = sec || (await this.o.secrets());
     this.worker.set({ state: "starting", error: undefined, health: undefined });
-    const env = {
-      ...process.env,
+    const env = pyEnv({
       ...(await this.o.workerEnv()),
+      ...(this.llmInfo ? { FREELLMAPI_BASE: `${this.llmInfo.base}/v1`, FREELLMAPI_KEY: this.llmInfo.key || "" } : {}),
       DATABASE_URL: `postgresql://lecturenote:${sec.dbPassword}@${this.db.host}:${this.db.port}/lecturenote`,
       SERVER_URL: `http://127.0.0.1:${this.ports.server}`,
       STORAGE_ROOT: storage,
       INTERNAL_TOKEN: this.token,
-      PYTHONUTF8: "1",
       PYTHONUNBUFFERED: "1",
-    };
+      // 그림 렌더러가 쓸 node (설치본에 함께 들어 있다)
+      ...(where.nodeBin ? { NODE_BINARY: where.nodeBin } : {}),
+    });
     this.worker.spawn(where.worker.python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(this.ports.worker)], { cwd: where.worker.dir, env });
     let health = null;
-    if (await this.worker.waitFor(async () => !!(health = await httpOk(`http://127.0.0.1:${this.ports.worker}/health`)), 120_000)) {
+    if (await this.worker.waitFor(async () => !!(health = await httpOk(`http://127.0.0.1:${this.ports.worker}/health`)), 300_000)) {
       this.worker.set({ state: "ready", health });
     }
+  }
+
+  /** freellmapi: 사용자가 이미 띄운 것이 있으면 그것을, 아니면 앱에 넣은 것을 띄운다 */
+  async startLlm(sec) {
+    const cfg = await this.o.llm();
+    if (cfg.external?.base) {
+      this.llmInfo = { base: cfg.external.base.replace(/\/v1\/?$/, "").replace(/\/+$/, ""), key: cfg.external.key, external: true };
+      this.llm.set({ state: "ready", error: undefined });
+      return;
+    }
+    const where = locateFreellm(this.o);
+    if (!where) {
+      this.llm.set({ state: "missing", error: "무료 AI 연결(freellmapi)을 찾지 못했어요. 앱을 다시 설치해 주세요." });
+      return;
+    }
+    this.llm.set({ state: "starting", error: undefined });
+    if (!this.ports.llm) this.ports.llm = await freePort();
+    const dataDir = path.join(this.o.dataDir, "freellmapi");
+    await fsp.mkdir(dataDir, { recursive: true });
+    const base = `http://127.0.0.1:${this.ports.llm}`;
+    this.llm.spawn(where.node, ["server/dist/index.js"], {
+      cwd: where.dir,
+      env: { ...process.env, ...freellmEnv({ dataDir, port: this.ports.llm, encryptionKey: sec.llmKey, admin: sec.llmAdmin }) },
+    });
+    if (!(await this.llm.waitFor(() => httpOk(`${base}/livez`), 90_000))) return;
+    const client = new FreellmClient(base, sec.llmAdmin);
+    const key = await client.unifiedKey();
+    await client.enableKeyless();
+    const providers = await client.syncKeys(cfg.keys || {}).catch((e) => {
+      this.llm.log(`[dasi] 키 등록 실패: ${e.message}
+`);
+      return [];
+    });
+    this.llmClient = client;
+    this.llmInfo = { base, key, external: false };
+    this.llm.set({ state: "ready", providers });
+  }
+
+  /** 이미 띄운 freellmapi ↔ 앱에 넣은 것을 바꿨을 때: 라우터를 다시 띄우고 워커도 새 주소로 */
+  async restartLlm() {
+    if (this.starting) await this.starting;
+    await this.llm.stop();
+    this.llmClient = null;
+    this.llmInfo = null;
+    if (!this.db || this.server.s.state !== "ready") return this.start();
+    await this.startLlm(await this.o.secrets()).catch((e) => this.llm.set({ state: "failed", error: String(e.message || e) }));
+    await this.worker.stop();
+    await this.startWorker();
+  }
+
+  /** 설정에서 무료 키를 넣거나 뺐을 때 freellmapi 에 반영한다 */
+  async syncLlmKeys() {
+    if (!this.llmClient || this.llm.s.state !== "ready") return false;
+    const cfg = await this.o.llm();
+    const providers = await this.llmClient.syncKeys(cfg.keys || {});
+    this.llm.set({ providers });
+    return true;
   }
 
   /** 모델을 새로 받았거나 설정을 바꿨을 때 워커만 다시 띄운다. 일 중이면 false */
@@ -308,6 +416,8 @@ class Services extends EventEmitter {
 
   async stop() {
     await this.worker.stop();
+    await this.llm.stop();
+    this.llmClient = null;
     await this.server.stop();
     await this.pg.stop((p) => p.stdin.end());
   }

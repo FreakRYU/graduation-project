@@ -18,8 +18,9 @@ import os
 import subprocess
 import tempfile
 import threading
+import wave
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import httpx
 
@@ -64,18 +65,65 @@ def split_words(words: list[tuple[float, float, str]], *, min_sec: float = 4.0, 
     return out
 
 
-def probe_duration(path: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True, check=True)
-    return float(r.stdout.strip())
+# 소리 변환은 faster-whisper 가 이미 쓰는 PyAV 로 한다. ffmpeg 실행 파일을 따로 깔지 않아도 된다.
+
+def _pcm16k(src: Path) -> Iterator[bytes]:
+    """첫 오디오 트랙을 16kHz 모노 16비트 PCM 조각으로 내준다. 깨진 조각은 건너뛴다."""
+    import av
+
+    with av.open(str(src), metadata_errors="ignore") as c:
+        if not c.streams.audio:
+            raise ValueError(f"오디오 트랙이 없음: {src.name}")
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+        for packet in c.demux(c.streams.audio[0]):
+            try:
+                frames = packet.decode()
+            except av.error.InvalidDataError:
+                continue
+            for frame in frames:
+                frame.pts = None
+                for f in resampler.resample(frame):
+                    yield f.to_ndarray().tobytes()
+        for f in resampler.resample(None):
+            yield f.to_ndarray().tobytes()
 
 
 def to_wav16k(src: Path, dst: Path) -> Path:
-    """ffmpeg 로 16kHz 모노 WAV 변환 (영상 파일이면 오디오만 뽑는다)."""
+    """16kHz 모노 WAV 로 변환 (영상 파일이면 오디오만 뽑는다)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(dst)],
-                   check=True)
+    with wave.open(str(dst), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        for chunk in _pcm16k(src):
+            w.writeframes(chunk)
     return dst
+
+
+def wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as w:
+        return w.getnframes() / w.getframerate()
+
+
+def wav_to_opus(wav: Path, out: Path, start: float = 0.0, dur: float | None = None) -> Path:
+    """16kHz 모노 WAV 의 일부(또는 전체)를 24kbps opus(ogg)로 압축한다."""
+    import av
+    import numpy as np
+
+    with wave.open(str(wav), "rb") as w, av.open(str(out), "w", format="ogg") as c:
+        stream = c.add_stream("libopus", rate=16000, layout="mono")
+        stream.bit_rate = 24000
+        rate = w.getframerate()
+        w.setpos(min(w.getnframes(), int(start * rate)))
+        left = w.getnframes() - w.tell() if dur is None else int(dur * rate)
+        while left > 0 and (buf := w.readframes(min(left, rate * 10))):
+            pcm = np.frombuffer(buf, dtype=np.int16).reshape(1, -1)
+            left -= pcm.shape[1]
+            frame = av.AudioFrame.from_ndarray(pcm, format="s16", layout="mono")
+            frame.sample_rate = rate
+            c.mux(stream.encode(frame))
+        c.mux(stream.encode(None))
+    return out
 
 
 # ------------------------------------------------------------ faster-whisper
@@ -113,7 +161,14 @@ def _cuda_free_bytes() -> int | None:
             return torch.cuda.mem_get_info()[0]
     except Exception:
         pass
-    return None
+    # 데스크톱 앱에는 CPU 판 torch 가 들어 있다. 그때는 드라이버와 함께 깔리는 nvidia-smi 로 잰다
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(r.stdout.splitlines()[0]) * 1024 ** 2
+    except Exception:
+        return None
 
 
 def auto_batch_size(device: str, free_bytes: int | None) -> int:
@@ -218,16 +273,6 @@ class ApiSTT:
     def __init__(self, s: Settings):
         self.s = s
 
-    def _compress(self, wav: Path, out: Path, start: float | None = None, dur: float | None = None) -> Path:
-        cmd = ["ffmpeg", "-v", "error", "-y"]
-        if start is not None:
-            cmd += ["-ss", f"{start:.2f}"]
-        if dur is not None:
-            cmd += ["-t", f"{dur:.2f}"]
-        cmd += ["-i", str(wav), "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k", str(out)]
-        subprocess.run(cmd, check=True)
-        return out
-
     def _call(self, path: Path) -> list[dict]:
         headers = {"Authorization": f"Bearer {self.s.stt_api_key}"} if self.s.stt_api_key else {}
         with open(path, "rb") as f:
@@ -243,16 +288,16 @@ class ApiSTT:
         return [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segs]
 
     def transcribe(self, wav: Path, *, hotwords: str | None = None, progress: ProgressFn | None = None) -> list[dict]:
-        total = probe_duration(wav)
+        total = wav_duration(wav)
         with tempfile.TemporaryDirectory() as td:
-            whole = self._compress(wav, Path(td) / "all.ogg")
+            whole = wav_to_opus(wav, Path(td) / "all.ogg")
             size_mb = whole.stat().st_size / 1e6
             if size_mb <= self.s.stt_api_max_mb:
                 parts = [(0.0, whole)]
             else:
                 n = math.ceil(size_mb / (self.s.stt_api_max_mb * 0.9))
                 step = total / n
-                parts = [(i * step, self._compress(wav, Path(td) / f"p{i}.ogg", i * step, step)) for i in range(n)]
+                parts = [(i * step, wav_to_opus(wav, Path(td) / f"p{i}.ogg", i * step, step)) for i in range(n)]
             out: list[dict] = []
             for i, (offset, p) in enumerate(parts):
                 for seg in self._call(p):

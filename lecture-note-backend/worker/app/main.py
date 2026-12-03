@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from . import db, models, rag
 from .config import get_settings
 from .embed import get_embedder, get_reranker
-from .jobs import JobQueue, JobRequest
+from .jobs import JobQueue, JobRequest, release_orphans
 from .llm import LLMError, get_llm
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,7 +29,9 @@ queue = JobQueue()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     queue.start()
+    cleanup = asyncio.create_task(release_orphans(queue))
     yield
+    cleanup.cancel()
     await queue.stop()
     db.close()
 
