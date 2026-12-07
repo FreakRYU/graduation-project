@@ -3,9 +3,9 @@ export const site = {
   name: "다시노트",
   wordmark: "dasi",
   version: "0.1 베타",
-  // electron-updater 와 같은 GitHub Releases 를 본다. 파일 이름은 버전 없이 고정해 latest 주소가 깨지지 않게 한다.
-  repo: "https://github.com/FreakRYU/graduation-project",
-  download: "https://github.com/FreakRYU/graduation-project/releases/latest/download/dasi-setup.exe",
-  releases: "https://github.com/FreakRYU/graduation-project/releases",
+  // 공개 저장소(이 페이지가 올라가는 곳). 코드 저장소는 비공개라 링크하지 않는다
+  repo: "https://github.com/FreakRYU/dasi",
+  // 비워 두면 버튼이 "곧 공개"로 나온다. 공개할 때: https://github.com/FreakRYU/dasi/releases/latest/download/dasi-setup.exe
+  download: "",
   year: 2026,
 };

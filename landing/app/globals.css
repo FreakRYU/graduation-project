@@ -203,6 +203,10 @@ button {
 .btn--line:hover {
   background: var(--surface);
 }
+.btn--soon {
+  cursor: default;
+  pointer-events: none;
+}
 .btn--small {
   min-height: 44px;
   padding: 0 18px;

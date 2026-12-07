@@ -1,6 +1,6 @@
 // 실제로 생성된 노트 (lecture-note-backend/samples/swsec_1019_note.md, 소프트웨어 보안 53분 47초 녹음).
-// 구간 제목과 시각은 원문 그대로(제목의 '어패킹' 오타만 고침), 요점은 원문 문장을 줄여 옮겼다.
-export const realDuration = 3227;
+// 구간 제목과 시각은 원문 그대로(제목의 '어패킹' 오타만 고침), 요점은 원문 문장을 줄여 옮겼다. 공개 페이지라 끝의 시험 안내는 뺐다.
+export const realDuration = 3132;
 
 export const realSections = [
   {
@@ -41,12 +41,5 @@ export const realSections = [
     title: "커스텀 패커와 메모리 덤프를 통한 언패킹 분석",
     short: "커스텀 패커",
     points: ["XOR로 코드를 복호화하는 루틴", "OEP로 가는 점프 직전에 브레이크포인트", "OEP에서 메모리를 덤프해 PE 헤더 복원"],
-  },
-  {
-    start: 3132,
-    end: 3227,
-    title: "시험 안내 및 질의응답",
-    short: "시험 안내",
-    points: ["30분 필기시험, 신분증과 펜 지참", "단축키, GDB 명령어, 함수 프롤로그·에필로그", "단답형 문제 포함"],
   },
 ];

@@ -7,6 +7,7 @@ import Transcribe from "@/components/Transcribe";
 import { site } from "@/lib/site";
 
 function Download({ className = "" }: { className?: string }) {
+  if (!site.download) return <span className={`btn btn--main btn--soon ${className}`}>Windows용 곧 공개</span>;
   return (
     <a className={`btn btn--main ${className}`} href={site.download}>
       <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -341,8 +342,6 @@ export default function Page() {
           <span>
             {site.name} · 경희대학교 컴퓨터공학과 졸업프로젝트 · {site.year}
           </span>
-          <a href={site.repo}>GitHub 저장소</a>
-          <a href={site.releases}>버전 기록</a>
           <span className="foot__oss">
             사용한 오픈소스: Whisper·faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), freellmapi
             (MIT), Pretendard (OFL)

@@ -98,7 +98,7 @@ export default function HeroWave() {
             </li>
           ))}
         </ol>
-        <div className="tl" role="img" aria-label={`53분 47초 녹음을 주제마다 나눈 구간. 지금은 ${cur.title}`}>
+        <div className="tl" role="img" aria-label={`52분 12초 녹음을 주제마다 나눈 구간. 지금은 ${cur.title}`}>
           {bars.map((b, i) => (
             <span
               key={i}
