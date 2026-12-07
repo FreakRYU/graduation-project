@@ -65,8 +65,14 @@ export type NoteSection = {
   markdown: string;
   figureUrl: string | null;
   slides: { page: number; startSec: number; endSec: number; imageUrl: string }[];
+  /** 사용자가 고친 노트에만 있다: 슬라이드·그림·직접 넣은 사진을 놓은 순서 */
+  media?: NoteMedia[];
 };
-export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[] };
+export type NoteMedia =
+  | { kind: "slide"; url: string; page: number; startSec: number; endSec: number }
+  | { kind: "figure"; url: string }
+  | { kind: "photo"; url: string; name?: string };
+export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[]; edited?: boolean };
 type Failed = { error: string };
 
 export type Desktop = {
@@ -100,6 +106,8 @@ export type Desktop = {
   getNote: (id: string) => Promise<Note | Failed>;
   getTranscript: (id: string) => Promise<{ lineNo: number; startSec: number; endSec: number; text: string }[] | Failed>;
   saveNoteMd: (id: string, name: string) => Promise<{ path?: string; canceled?: boolean; error?: string }>;
+  saveNoteEdit: (id: string, note: Note) => Promise<{ ok?: boolean; error?: string }>;
+  resetNoteEdit: (id: string) => Promise<{ ok?: boolean; error?: string }>;
   revealFile: (path: string) => Promise<void>;
   workerRestart: () => Promise<boolean>;
   onWorker: (cb: (s: WorkerStatus) => void) => () => void;
@@ -389,6 +397,12 @@ const preview: Desktop = {
   },
   async saveNoteMd() {
     return { canceled: true };
+  },
+  async saveNoteEdit() {
+    return { ok: true };
+  },
+  async resetNoteEdit() {
+    return { ok: true };
   },
   async revealFile() {},
   // 미리보기: 한도가 걸린 곳·얼마 안 남은 곳·넉넉한 곳이 섞인 모습

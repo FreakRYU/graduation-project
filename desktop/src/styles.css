@@ -2840,3 +2840,222 @@ em.soft {
     border-bottom-color: var(--violet-2);
   }
 }
+
+/* ---------- 노트 고치기 ---------- */
+.nview__edited {
+  align-self: center;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.nview__edited .btn--text {
+  border: 0;
+  background: none;
+  color: var(--violet-2);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.nedit-wrap {
+  min-width: 0;
+}
+.nedit {
+  padding-top: 0;
+}
+.nedit__bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 calc(-1 * clamp(20px, 4vw, 44px));
+  padding: 10px clamp(20px, 4vw, 44px);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r) var(--r) 0 0;
+}
+.nedit__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.nedit__tools button {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+.nedit__tools button:hover {
+  background: #f4f3fb;
+}
+.nedit__tools button:active {
+  transform: translateY(1px);
+}
+.nedit__acts {
+  display: flex;
+  gap: 8px;
+}
+.nedit__hint {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.nedit__title {
+  display: block;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 1px dashed transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: 700 21px/1.3 var(--font);
+}
+.nedit__title:hover,
+.nedit__text:hover {
+  border-color: #d0d5dd;
+}
+.nedit__title:focus,
+.nedit__text:focus {
+  outline: none;
+  border-color: var(--violet-2);
+  border-style: solid;
+  background: #fcfbff;
+}
+.nedit__text {
+  min-height: 3em;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  border: 1px dashed transparent;
+  border-radius: 8px;
+  cursor: text;
+}
+.nedit__media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 4px 0 16px;
+  padding: 8px;
+  border: 1.5px dashed #d0d5dd;
+  border-radius: 10px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.nedit__media.is-over {
+  border-color: var(--violet-2);
+  background: #f6f3ff;
+}
+.nedit__media.is-empty {
+  grid-template-columns: 1fr;
+}
+.nedit__tile {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f9fafb;
+  overflow: hidden;
+  cursor: grab;
+  transition: transform 0.15s var(--ease), box-shadow 0.15s;
+}
+.nedit__tile:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.12);
+}
+.nedit__tile:active {
+  cursor: grabbing;
+}
+.nedit__tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  pointer-events: none;
+}
+.nedit__tile.is-before::before,
+.nedit__tile.is-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--violet);
+  z-index: 2;
+}
+.nedit__tile.is-before::before {
+  left: 0;
+}
+.nedit__tile.is-after::after {
+  right: 0;
+}
+.nedit__tileacts {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.nedit__tile:hover .nedit__tileacts,
+.nedit__tile:focus-within .nedit__tileacts {
+  opacity: 1;
+}
+.nedit__tileacts button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(16, 24, 40, 0.8);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.nedit__tileacts button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.nedit__tileacts svg {
+  width: 14px;
+  height: 14px;
+}
+.nedit__add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 70px;
+  border: 1px dashed #d0d5dd;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  font: 500 13px var(--font);
+  cursor: pointer;
+}
+.nedit__add:hover {
+  color: var(--violet);
+  border-color: var(--violet-2);
+}
+.nedit__add svg {
+  width: 16px;
+  height: 16px;
+}
+.nedit__acts .btn--line {
+  background: #fff;
+  color: var(--ink);
+  border-color: #d0d5dd;
+}
+.nedit__acts .btn--line:hover {
+  background: #f4f3fb;
+}

@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("desktop", {
   getNote: (id) => ipcRenderer.invoke("note:get", id),
   getTranscript: (id) => ipcRenderer.invoke("note:transcript", id),
   saveNoteMd: (id, name) => ipcRenderer.invoke("note:saveMd", id, name),
+  saveNoteEdit: (id, note) => ipcRenderer.invoke("note:saveEdit", id, note),
+  resetNoteEdit: (id) => ipcRenderer.invoke("note:resetEdit", id),
   revealFile: (p) => ipcRenderer.invoke("note:reveal", p),
   workerRestart: () => ipcRenderer.invoke("worker:restart"),
   onWorker: (cb) => {

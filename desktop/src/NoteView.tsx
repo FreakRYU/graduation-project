@@ -1,32 +1,13 @@
 // 다 만든 노트 보기: 왼쪽 목차, 오른쪽 종이(요약 → 시간대별 섹션, 섹션마다 그때 띄운 슬라이드와 그림).
 // 받아쓴 글로 바꿔 볼 수 있고, 마크다운으로 저장한다.
-import DOMPurify from "dompurify";
-import { marked } from "marked";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { ModelStack } from "./AiBits";
-import { desktop, type Note, type NoteSection } from "./bridge";
+import { desktop, type Note, type NoteMedia, type NoteSection } from "./bridge";
+import { NoteEditor } from "./NoteEdit";
+import { clock, dropHead, html, mediaLabel, mediaOf } from "./noteParts";
 import type { Course } from "./courses";
 import { duration, type Lecture } from "./lectures";
 import { Icon } from "./Home";
-
-marked.setOptions({ gfm: true, breaks: false });
-
-/** LLM 이 쓴 마크다운 → 안전한 HTML (스크립트·이벤트 속성·외부 이미지 제거) */
-function html(md: string) {
-  const raw = marked.parse(md, { async: false }) as string;
-  return DOMPurify.sanitize(raw, { FORBID_TAGS: ["style", "img", "iframe", "form"], FORBID_ATTR: ["style"] });
-}
-
-/** 섹션 본문 맨 앞의 "## [00:00 ~ 03:38] 제목" 줄은 화면 머리에서 따로 보여 주므로 뺀다 */
-const dropHead = (md: string) => md.replace(/^\s*#{1,3} [^\n]*\n+/, "");
-
-const clock = (sec: number) => {
-  const s = Math.max(0, Math.round(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
-};
 
 function Prose({ md }: { md: string }) {
   const out = useMemo(() => html(md), [md]);
@@ -41,25 +22,50 @@ function Prose({ md }: { md: string }) {
   return <div className="prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: out }} />;
 }
 
-function Slides({ s, onZoom }: { s: NoteSection; onZoom: (src: string, alt: string) => void }) {
-  if (!s.slides.length) return null;
+/** 이어진 슬라이드는 격자로, 그림·사진은 한 장씩 크게 */
+function Media({ s, onZoom }: { s: NoteSection; onZoom: (src: string, alt: string) => void }) {
+  const items = mediaOf(s);
+  const runs: NoteMedia[][] = [];
+  for (const m of items) {
+    const last = runs.at(-1);
+    if (m.kind === "slide" && last?.[0].kind === "slide") last.push(m);
+    else runs.push([m]);
+  }
   return (
-    <div className={`nslides${s.slides.length === 1 ? " is-one" : ""}`}>
-      {s.slides.map((x) => (
-        <button
-          key={`${x.page}-${x.startSec}`}
-          type="button"
-          className="nslide"
-          onClick={() => onZoom(x.imageUrl, `${x.page}쪽`)}
-          aria-label={`${x.page}쪽 슬라이드 크게 보기`}
-        >
-          <img src={x.imageUrl} alt={`${x.page}쪽 슬라이드`} loading="lazy" />
-          <span className="nslide__tag">
-            {x.page}쪽 · {clock(x.startSec)}
-          </span>
-        </button>
-      ))}
-    </div>
+    <>
+      {runs.map((run, i) =>
+        run[0].kind === "slide" ? (
+          <div key={i} className={`nslides${run.length === 1 ? " is-one" : ""}`}>
+            {run.map((x) =>
+              x.kind === "slide" ? (
+                <button
+                  key={`${x.page}-${x.startSec}`}
+                  type="button"
+                  className="nslide"
+                  onClick={() => onZoom(x.url, `${x.page}쪽`)}
+                  aria-label={`${x.page}쪽 슬라이드 크게 보기`}
+                >
+                  <img src={x.url} alt={`${x.page}쪽 슬라이드`} loading="lazy" />
+                  <span className="nslide__tag">
+                    {x.page}쪽 · {clock(x.startSec)}
+                  </span>
+                </button>
+              ) : null,
+            )}
+          </div>
+        ) : (
+          <button
+            key={i}
+            type="button"
+            className="nfig"
+            onClick={() => onZoom(run[0].url, mediaLabel(run[0], s.title))}
+            aria-label={`${mediaLabel(run[0], s.title)} 크게 보기`}
+          >
+            <img src={run[0].url} alt={mediaLabel(run[0], s.title)} loading="lazy" />
+          </button>
+        ),
+      )}
+    </>
   );
 }
 
@@ -115,6 +121,10 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const [saved, setSaved] = useState<{ path?: string; error?: string } | null>(null);
   const [current, setCurrent] = useState("summary");
+  const [editing, setEditing] = useState(false);
+  const dirty = useRef(false);
+  const onDirty = useCallback((v: boolean) => void (dirty.current = v), []);
+  const leave = (msg = "고친 내용을 저장하지 않고 나갈까요?") => !editing || !dirty.current || window.confirm(msg);
   const paper = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -142,11 +152,29 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
     );
     paper.current.querySelectorAll("[id^='n-']").forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [note, tab]);
+  }, [note, tab, editing]);
 
   const go = (key: string) => {
     setCurrent(key);
     document.getElementById(`n-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const saveEdit = async (n: Note) => {
+    const r = await desktop.saveNoteEdit(lecture.id, n);
+    if (r.error) return `저장하지 못했어요: ${r.error}`;
+    setNote({ ...n, edited: true });
+    setEditing(false);
+    return null;
+  };
+
+  const reset = async () => {
+    if (!window.confirm("고친 내용을 모두 버리고 AI가 처음 만든 노트로 되돌릴까요?")) return;
+    const r = await desktop.resetNoteEdit(lecture.id);
+    if (r.error) return setErr(r.error);
+    setNote(null);
+    const n = await desktop.getNote(lecture.id);
+    if (n && "sections" in n) setNote(n);
+    else setErr(n?.error || "노트를 불러오지 못했어요.");
   };
 
   const save = async () => {
@@ -157,7 +185,7 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
 
   return (
     <div className="nview">
-      <button type="button" className="back" onClick={onBack}>
+      <button type="button" className="back" onClick={() => leave() && onBack()}>
         <Icon name="back" /> {course?.name ?? "과목"}
       </button>
       <header className="nview__head">
@@ -176,7 +204,15 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
           ) : null}
         </div>
         <div className="home__actions">
-          {!lecture.sample && (
+          {note?.edited && !editing && (
+            <span className="nview__edited">
+              내가 고친 노트 ·{" "}
+              <button type="button" className="btn--text" onClick={reset}>
+                처음 노트로
+              </button>
+            </span>
+          )}
+          {!lecture.sample && !editing && (
             <div className="nseg" role="tablist" aria-label="보기">
               <button type="button" role="tab" aria-selected={tab === "note"} onClick={() => setTab("note")}>
                 노트
@@ -186,9 +222,21 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
               </button>
             </div>
           )}
-          <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
-            <Icon name="file" /> 마크다운으로 저장
-          </button>
+          {!editing && (
+            <>
+              <button
+                type="button"
+                className="btn btn--line"
+                onClick={() => (setTab("note"), setEditing(true))}
+                disabled={!note}
+              >
+                고치기
+              </button>
+              <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
+                <Icon name="file" /> 마크다운으로 저장
+              </button>
+            </>
+          )}
         </div>
       </header>
       {saved && (
@@ -232,6 +280,11 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
               </button>
             ))}
           </nav>
+          {editing ? (
+            <div className="nedit-wrap" ref={paper}>
+              <NoteEditor note={note} onDirty={onDirty} onSave={saveEdit} onCancel={() => leave("고친 내용을 버릴까요?") && setEditing(false)} />
+            </div>
+          ) : (
           <div className="npaper" ref={paper}>
             {note.summaryMd && (
               <section id="n-summary" className="nsec nsec--summary">
@@ -245,21 +298,12 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
                   {clock(s.startSec)} – {clock(s.endSec)}
                 </p>
                 <h2>{s.title}</h2>
-                <Slides s={s} onZoom={(src, alt) => setZoom({ src, alt })} />
-                {s.figureUrl && (
-                  <button
-                    type="button"
-                    className="nfig"
-                    onClick={() => setZoom({ src: s.figureUrl!, alt: `${s.title} 그림` })}
-                    aria-label={`${s.title} 그림 크게 보기`}
-                  >
-                    <img src={s.figureUrl} alt={`${s.title} 그림`} loading="lazy" />
-                  </button>
-                )}
+                <Media s={s} onZoom={(src, alt) => setZoom({ src, alt })} />
                 <Prose md={dropHead(s.markdown)} />
               </section>
             ))}
           </div>
+          )}
         </div>
       )}
       {zoom && <Zoom src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}

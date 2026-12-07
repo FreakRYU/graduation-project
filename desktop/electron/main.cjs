@@ -636,11 +636,76 @@ const noteCall = (fn) => async (_e, id) => {
   }
 };
 const isSample = async (id) => !!(await readJson("lectures.json", [])).find((l) => l.id === id)?.sample;
-ipcMain.handle("note:get", noteCall(async (p, id) => ((await isSample(id)) ? sampleNote() : p.note(id))));
+
+// ---------- 사용자가 고친 노트 ----------
+// 엔진이 만든 원본은 그대로 두고, 고친 노트는 강의 폴더의 note-edit.json 에 따로 둔다.
+// 슬라이드 주소는 엔진 포트가 바뀌어도 열리게 "/api/..." 처럼 앞을 떼고 저장하고, 읽을 때 지금 주소를 붙인다.
+const editFile = async (id) => {
+  if (!(await readJson("lectures.json", [])).some((l) => l.id === id)) throw new Error("이 강의를 찾지 못했어요.");
+  return path.join(lectureDir(id), "note-edit.json");
+};
+const engineBase = () => services?.serverUrl() ?? "";
+const mapUrls = (note, fn) => ({
+  ...note,
+  sections: (note.sections || []).map((s) => ({
+    ...s,
+    figureUrl: s.figureUrl ? fn(s.figureUrl) : null,
+    slides: (s.slides || []).map((x) => ({ ...x, imageUrl: fn(x.imageUrl) })),
+    ...(s.media ? { media: s.media.map((m) => ({ ...m, url: fn(m.url) })) } : {}),
+  })),
+});
+const toRel = (u) => {
+  const b = engineBase();
+  return b && typeof u === "string" && u.startsWith(b + "/") ? u.slice(b.length) : u;
+};
+const toAbs = (u) => (typeof u === "string" && u.startsWith("/") ? engineBase() + u : u);
+async function editedNote(id) {
+  try {
+    return { ...mapUrls(JSON.parse(await fs.readFile(await editFile(id), "utf8")), toAbs), edited: true };
+  } catch {
+    return null;
+  }
+}
+const mmss = (sec) => {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
+/** 고친 노트 → 마크다운 (그림·슬라이드는 넣지 않는다. 원본 내보내기와 같은 규칙) */
+function editedMarkdown(n, title) {
+  const out = [`# ${title}`, ""];
+  if (n.summaryMd?.trim()) out.push(n.summaryMd.trim(), "");
+  for (const s of n.sections) out.push(`## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${s.title}`, "", String(s.markdown || "").replace(/^\s*#{1,3} [^\n]*\n+/, "").trim(), "");
+  return out.join("\n");
+}
+
+ipcMain.handle("note:get", noteCall(async (p, id) => (await editedNote(id)) || ((await isSample(id)) ? sampleNote() : p.note(id))));
+ipcMain.handle("note:saveEdit", async (_e, id, note) => {
+  try {
+    if (!note || !Array.isArray(note.sections)) throw new Error("고친 노트가 비어 있어요.");
+    const f = await editFile(id);
+    await fs.mkdir(path.dirname(f), { recursive: true });
+    const clean = mapUrls({ summaryMd: String(note.summaryMd || ""), figureMode: note.figureMode, sections: note.sections }, toRel);
+    // 쓰다 꺼져도 반쯤 쓴 파일이 남지 않게 옆에 쓰고 바꿔 끼운다
+    await fs.writeFile(f + ".tmp", JSON.stringify({ ...clean, editedAt: new Date().toISOString() }), "utf8");
+    await fs.rename(f + ".tmp", f);
+    return { ok: true };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("note:resetEdit", async (_e, id) => {
+  try {
+    await fs.rm(await editFile(id), { force: true });
+    return { ok: true };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
 ipcMain.handle("note:transcript", noteCall((p, id) => p.transcript(id)));
 ipcMain.handle("note:saveMd", async (e, id, name) => {
   try {
-    const md = (await isSample(id)) ? await sampleMarkdown() : await getProcessor().markdown(id);
+    const ed = await editedNote(id);
+    const md = ed ? editedMarkdown(ed, String(name || "노트")) : (await isSample(id)) ? await sampleMarkdown() : await getProcessor().markdown(id);
     const win = BrowserWindow.fromWebContents(e.sender);
     const safe = String(name || "노트").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "노트";
     const r = await dialog.showSaveDialog(win, {
