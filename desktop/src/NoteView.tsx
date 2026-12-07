@@ -176,14 +176,16 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
           ) : null}
         </div>
         <div className="home__actions">
-          <div className="nseg" role="tablist" aria-label="보기">
-            <button type="button" role="tab" aria-selected={tab === "note"} onClick={() => setTab("note")}>
-              노트
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "transcript"} onClick={() => setTab("transcript")}>
-              받아쓴 글
-            </button>
-          </div>
+          {!lecture.sample && (
+            <div className="nseg" role="tablist" aria-label="보기">
+              <button type="button" role="tab" aria-selected={tab === "note"} onClick={() => setTab("note")}>
+                노트
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "transcript"} onClick={() => setTab("transcript")}>
+                받아쓴 글
+              </button>
+            </div>
+          )}
           <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
             <Icon name="file" /> 마크다운으로 저장
           </button>

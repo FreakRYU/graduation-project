@@ -10,6 +10,7 @@ const { Downloader } = require("./downloads.cjs");
 const { Services } = require("./services.cjs");
 const { Processor } = require("./processor.cjs");
 const { fetchQuota } = require("./quota.cjs");
+const { addSample, sampleNote, sampleMarkdown } = require("./sample.cjs");
 
 const DEV_URL = process.env.DASI_DEV_URL;
 
@@ -285,7 +286,14 @@ ipcMain.handle("setup:save", async (_e, patch) => {
   else if (next.finished && key(cur) !== key(next)) scheduleWorker();
   return next;
 });
-ipcMain.handle("courses:get", () => readJson("courses.json", []));
+// 처음 켤 때 샘플 과목을 넣는다. 화면이 목록을 읽기 전에 끝나야 하므로 두 목록이 같은 약속을 기다린다
+let sampleReady;
+const withSample = () =>
+  (sampleReady ??= addSample({ readJson, writeJson, editLectures: (fn) => getProcessor().edit(fn) }).catch((e) => console.error("[dasi] sample", e)));
+ipcMain.handle("courses:get", async () => {
+  await withSample();
+  return readJson("courses.json", []);
+});
 ipcMain.handle("courses:save", async (_e, list) => {
   if (!Array.isArray(list)) return;
   await writeJson("courses.json", list);
@@ -407,7 +415,10 @@ async function removeLectures(pred) {
   }
   return gone.length;
 }
-ipcMain.handle("lectures:get", () => readJson("lectures.json", []));
+ipcMain.handle("lectures:get", async () => {
+  await withSample();
+  return readJson("lectures.json", []);
+});
 ipcMain.handle("lecture:create", (_e, input) => createLecture(input));
 ipcMain.handle("lecture:remove", (_e, id) => removeLectures((l) => l.id === id));
 ipcMain.handle("lectures:removeCourse", async (_e, courseId) => {
@@ -624,11 +635,12 @@ const noteCall = (fn) => async (_e, id) => {
     return { error: String(e?.message || e) };
   }
 };
-ipcMain.handle("note:get", noteCall((p, id) => p.note(id)));
+const isSample = async (id) => !!(await readJson("lectures.json", [])).find((l) => l.id === id)?.sample;
+ipcMain.handle("note:get", noteCall(async (p, id) => ((await isSample(id)) ? sampleNote() : p.note(id))));
 ipcMain.handle("note:transcript", noteCall((p, id) => p.transcript(id)));
 ipcMain.handle("note:saveMd", async (e, id, name) => {
   try {
-    const md = await getProcessor().markdown(id);
+    const md = (await isSample(id)) ? await sampleMarkdown() : await getProcessor().markdown(id);
     const win = BrowserWindow.fromWebContents(e.sender);
     const safe = String(name || "노트").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "노트";
     const r = await dialog.showSaveDialog(win, {

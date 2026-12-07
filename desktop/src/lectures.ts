@@ -24,6 +24,8 @@ export type Lecture = {
   models?: { provider: string; model: string; calls: number }[];
   /** 앱이 꺼져 멈춘 작업을 저절로 한 번 다시 시작했는지 */
   resumed?: boolean;
+  /** 앱에 들어 있는 샘플 노트 */
+  sample?: boolean;
   createdAt: string;
 };
 
