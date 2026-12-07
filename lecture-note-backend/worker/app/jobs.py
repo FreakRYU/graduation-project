@@ -126,7 +126,8 @@ async def run_job(req: JobRequest, *, llm: LLM | None = None, settings: Settings
 
         # 3) 전사 (GPU 작업이라 스레드에서)
         await stage("stt")
-        stt = make_stt(s, opts.get("sttProvider"))
+        pre = work / "transcript.json"  # 미리 받아쓴 글이 있으면 받아쓰기 대신 그것을 쓴다
+        stt = make_stt(s, "fake", pre) if pre.exists() else make_stt(s, opts.get("sttProvider"))
         hotwords = f"{course} {req.title}".strip() if s.whisper_use_hotwords else None
 
         def stt_progress(frac: float):
