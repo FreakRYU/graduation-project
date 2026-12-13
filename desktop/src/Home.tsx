@@ -1,3 +1,4 @@
+import { canAsk } from "./AskPage";
 import {
   useEffect,
   useRef,
@@ -620,6 +621,7 @@ export function CoursePage({
   onRemove,
   onRetry,
   onOpenNote,
+  onAsk,
   engine,
 }: {
   course: Course;
@@ -629,6 +631,7 @@ export function CoursePage({
   onRemove: (l: Lecture) => void;
   onRetry: (l: Lecture) => void;
   onOpenNote: (l: Lecture) => void;
+  onAsk: () => void;
   engine?: React.ReactNode;
 }) {
   const col = colorOf(course.color);
@@ -656,8 +659,17 @@ export function CoursePage({
           <button
             type="button"
             className="btn btn--line"
-            disabled
-            title="노트가 생기면 쓸 수 있어요"
+            disabled={!lectures.some(canAsk)}
+            title={
+              lectures.some(canAsk)
+                ? undefined
+                : lectures.some((l) => l.sample)
+                  ? "샘플 노트에는 질문할 수 없어요. 강의를 올려 노트를 만들면 쓸 수 있어요"
+                  : lectures.some((l) => l.status === "done")
+                    ? "외부 AI를 끄고 올린 강의에는 질문할 수 없어요"
+                    : "노트가 생기면 쓸 수 있어요"
+            }
+            onClick={onAsk}
           >
             <Icon name="ask" /> 과목 전체에 질문
           </button>

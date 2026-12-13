@@ -23,6 +23,13 @@ public class WorkerClient {
     public record AskRequest(long courseId, String question, List<Long> lectureIds, Integer topK) {
     }
 
+    public record IndexSection(String title, double startSec, double endSec, List<Integer> pages, String markdown) {
+    }
+
+    /** sections 가 null 이면 워커가 DB 의 원래 노트로 색인을 다시 만든다 */
+    public record IndexRequest(long courseId, long lectureId, int sessionNo, List<IndexSection> sections) {
+    }
+
     private final RestClient client;
 
     public WorkerClient(AppProperties props) {
@@ -41,10 +48,18 @@ public class WorkerClient {
         client.post().uri("/jobs").contentType(MediaType.APPLICATION_JSON).body(req).retrieve().toBodilessEntity();
     }
 
-    @SuppressWarnings("unchecked")
     public Map<String, Object> ask(AskRequest req) {
+        return call("/rag/ask", req);
+    }
+
+    public Map<String, Object> index(IndexRequest req) {
+        return call("/rag/index", req);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> call(String uri, Object req) {
         try {
-            return client.post().uri("/rag/ask").contentType(MediaType.APPLICATION_JSON).body(req)
+            return client.post().uri(uri).contentType(MediaType.APPLICATION_JSON).body(req)
                     .retrieve().body(Map.class);
         } catch (RestClientException e) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "AI worker error: " + e.getMessage());

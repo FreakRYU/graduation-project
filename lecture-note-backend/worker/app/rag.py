@@ -74,6 +74,18 @@ def index_lecture(lecture_id: int, chunks: list[dict], embedder) -> int:
     return len(chunks)
 
 
+def reindex_lecture(course_id: int, lecture_id: int, session_no: int, sections: list[dict] | None,
+                    embedder, max_chars: int = 900) -> int:
+    """이미 만든 노트의 색인만 다시 만든다.
+
+    sections 는 사용자가 고친 노트. 없으면 DB 에 있는 원래 노트로 만든다(검색 모델이 바뀐 경우).
+    """
+    if sections is None:
+        sections = db.load_sections(lecture_id)
+    return index_lecture(lecture_id, build_chunks(course_id, session_no, sections, db.load_pages(lecture_id), max_chars),
+                         embedder)
+
+
 # ------------------------------------------------------------ 검색
 
 @dataclass
@@ -159,6 +171,15 @@ def search(query: str, course_id: int, lecture_ids, embedder, reranker, *, candi
 
 # ------------------------------------------------------------ 답변
 
+def normalize_refs(text: str, count: int) -> str:
+    """모델마다 다른 인용 표기([1, 2] · 【1】)를 [1][2] 꼴로 맞춘다. 근거 번호가 아닌 것([0, 1] 구간 등)은 그대로 둔다."""
+    def fix(m: re.Match) -> str:
+        nums = [int(n) for n in m.group(1).split(",")]
+        return "".join(f"[{n}]" for n in nums) if all(1 <= n <= count for n in nums) else m.group(0)
+
+    return re.sub(r"[\[【]\s*(\d+(?:\s*,\s*\d+)*)\s*[\]】]", fix, text)
+
+
 async def answer(question: str, hits: list[Hit], llm: LLM, *, abstain_threshold: float,
                  local_only: bool = False) -> dict:
     if not hits:
@@ -172,6 +193,7 @@ async def answer(question: str, hits: list[Hit], llm: LLM, *, abstain_threshold:
                           local_only=local_only)
     if ABSTAIN in text and len(text) < 40:
         return {"answer": ABSTAIN, "abstained": True, "reason": "model_abstained", "citations": []}
+    text = normalize_refs(text, len(hits))
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(hits)})
     citations = [{"ref": n, "label": hits[n - 1].citation(), "lectureId": hits[n - 1].lecture_id,
                   "sessionNo": hits[n - 1].session_no, "kind": hits[n - 1].kind,

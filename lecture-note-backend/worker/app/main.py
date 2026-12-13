@@ -63,6 +63,21 @@ class AskIn(BaseModel):
     allowExternalLlm: bool = True
 
 
+class IndexSection(BaseModel):
+    title: str = Field(max_length=300)
+    startSec: float
+    endSec: float
+    pages: list[int] = Field(default_factory=list)
+    markdown: str
+
+
+class IndexIn(BaseModel):
+    courseId: int
+    lectureId: int
+    sessionNo: int
+    sections: list[IndexSection] | None = None  # 사용자가 고친 노트. 없으면 DB 의 원래 노트
+
+
 @app.get("/health")
 def health():
     s = get_settings()
@@ -83,6 +98,16 @@ def health():
 async def submit_job(job: JobIn):
     pos = await queue.submit(JobRequest(**job.model_dump()))
     return {"accepted": True, "jobId": job.jobId, "queuePosition": pos}
+
+
+@app.post("/rag/index", dependencies=[Depends(require_token)])
+async def rag_index(q: IndexIn):
+    sections = None if q.sections is None else [
+        {"title": x.title, "start_sec": x.startSec, "end_sec": x.endSec, "pages": x.pages, "markdown": x.markdown}
+        for x in q.sections]
+    n = await asyncio.to_thread(rag.reindex_lecture, q.courseId, q.lectureId, q.sessionNo, sections, get_embedder(),
+                                get_settings().chunk_chars)
+    return {"chunks": n}
 
 
 @app.post("/rag/search", dependencies=[Depends(require_token)])

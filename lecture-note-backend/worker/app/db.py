@@ -87,6 +87,20 @@ def save_note(lecture_id: int, sections: list[dict], summary_md: str, full_md: s
             (lecture_id, summary_md, full_md, Jsonb(meta)))
 
 
+def load_sections(lecture_id: int) -> list[dict]:
+    with conn() as c:
+        rows = c.execute("SELECT title, start_sec, end_sec, pages, markdown FROM note_sections "
+                         "WHERE lecture_id = %s ORDER BY ord", (lecture_id,)).fetchall()
+    return [dict(zip(("title", "start_sec", "end_sec", "pages", "markdown"), r)) for r in rows]
+
+
+def load_pages(lecture_id: int) -> list[dict]:
+    with conn() as c:
+        rows = c.execute("SELECT page_no, text FROM pdf_pages WHERE lecture_id = %s ORDER BY page_no",
+                         (lecture_id,)).fetchall()
+    return [{"page_no": r[0], "text": r[1]} for r in rows]
+
+
 def save_chunks(lecture_id: int, chunks: list[dict], embeddings: np.ndarray) -> None:
     with conn() as c, c.transaction():
         c.execute("DELETE FROM chunks WHERE lecture_id = %s", (lecture_id,))

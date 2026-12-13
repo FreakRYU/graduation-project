@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { desktop, isPreview } from "./bridge";
+import { AskPage } from "./AskPage";
+import { desktop, isPreview, type AskCite } from "./bridge";
 import {
   currentSemester,
   newId,
@@ -81,7 +82,9 @@ export default function Workspace({
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [toast, setToast] = useState("");
   const [noteId, setNoteId] = useState<string | null>(null);
-  const [view, setView] = useState<"home" | "dl" | "upload" | "note">(
+  /** 질문의 근거를 눌러 연 노트면 그 근거(노트를 닫으면 질문으로 돌아간다) */
+  const [cite, setCite] = useState<AskCite | null>(null);
+  const [view, setView] = useState<"home" | "dl" | "upload" | "note" | "ask">(
     fresh ? "dl" : "home",
   );
   const [lectures, setLectures] = useState<Lecture[]>([]);
@@ -123,6 +126,12 @@ export default function Workspace({
   const openNote = (l: Lecture) => {
     setOpen(l.courseId);
     setNoteId(l.id);
+    setCite(null);
+    setView("note");
+  };
+  const openCite = (c: AskCite) => {
+    setNoteId(c.lectureId);
+    setCite(c);
     setView("note");
   };
   const courseLectures = course
@@ -155,13 +164,13 @@ export default function Workspace({
         {course && (
           <>
             <span aria-hidden="true">/</span>
-            {view === "upload" || noteLecture ? (
+            {view === "upload" || view === "ask" || noteLecture ? (
               <>
                 <button type="button" onClick={() => setView("home")}>
                   {course.name}
                 </button>
                 <span aria-hidden="true">/</span>
-                <span className="is-now">{noteLecture ? `${noteLecture.sessionNo}회차 노트` : "강의 올리기"}</span>
+                <span className="is-now">{noteLecture ? `${noteLecture.sessionNo}회차 노트` : view === "ask" ? "질문" : "강의 올리기"}</span>
               </>
             ) : (
               <span className="is-now">{course.name}</span>
@@ -215,7 +224,17 @@ export default function Workspace({
       <main className="main" ref={main}>
         {noteLecture ? (
           <div className="page page--wide" key={noteLecture.id}>
-            <NoteView lecture={noteLecture} course={course} onBack={() => setView("home")} />
+            <NoteView
+              lecture={noteLecture}
+              course={course}
+              jump={cite}
+              backTo={cite ? "질문으로 돌아가기" : undefined}
+              onBack={() => setView(cite ? "ask" : "home")}
+            />
+          </div>
+        ) : view === "ask" && course ? (
+          <div className="page page--wide page--ask" key={`ask-${course.id}`}>
+            <AskPage course={course} lectures={courseLectures} onBack={() => setView("home")} onCite={openCite} />
           </div>
         ) : view === "upload" && course ? (
           <Upload
@@ -251,6 +270,7 @@ export default function Workspace({
                 onRemove={(l) => setOverlay({ kind: "lecture", lecture: l })}
                 onRetry={(l) => desktop.retryLecture(l.id)}
                 onOpenNote={openNote}
+                onAsk={() => setView("ask")}
                 engine={engine && engine.state !== "ready" ? <Engine /> : null}
               />
             ) : (

@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { Downloader } = require("./downloads.cjs");
 const { Services } = require("./services.cjs");
-const { Processor } = require("./processor.cjs");
+const { Processor, friendly } = require("./processor.cjs");
 const { fetchQuota } = require("./quota.cjs");
 const { addSample, sampleNote, sampleMarkdown } = require("./sample.cjs");
 
@@ -422,6 +422,7 @@ ipcMain.handle("lectures:get", async () => {
 ipcMain.handle("lecture:create", (_e, input) => createLecture(input));
 ipcMain.handle("lecture:remove", (_e, id) => removeLectures((l) => l.id === id));
 ipcMain.handle("lectures:removeCourse", async (_e, courseId) => {
+  await editAsks((all) => void delete all[courseId]);
   const n = await removeLectures((l) => l.courseId === courseId);
   await getProcessor().forgetCourse(courseId);
   return n;
@@ -598,6 +599,11 @@ function getProcessor() {
       },
       account: localAccount,
       notReady,
+      embedder: () => services?.status().worker.health?.embedder,
+      editedNote,
+      // 질문은 받아쓰기 모델이 없어도 된다
+      askNotReady: async () =>
+        workerTimer || services?.status().worker.state !== "ready" ? "노트 엔진이 켜지는 중이에요. 준비되면 다시 질문해 주세요." : null,
       lectureDir,
       pptToPdf,
     });
@@ -722,6 +728,58 @@ ipcMain.handle("note:saveMd", async (e, id, name) => {
 });
 ipcMain.handle("note:reveal", (_e, p) => {
   if (typeof p === "string" && p.endsWith(".md")) shell.showItemInFolder(p);
+});
+
+// ---------- 과목 전체에 질문 ----------
+// 물은 것과 답은 asks.json 에 과목별로 남긴다. 답을 기다리는 동안 다른 화면에 다녀와도 이어서 보이게 여기서 들고 있는다.
+const ASK_KEEP = 50;
+const asking = new Map(); // courseId → { id, q, at }
+const askFailed = new Map(); // courseId → { id, q, at, error } 마지막에 실패한 질문. 다음 질문을 하면 지운다
+let askLock = Promise.resolve();
+function editAsks(fn) {
+  const run = askLock.then(async () => {
+    const all = await readJson("asks.json", {});
+    await fn(all);
+    await writeJson("asks.json", all);
+  });
+  askLock = run.catch(() => {});
+  return run;
+}
+const asksOf = async (courseId) => ({
+  courseId,
+  list: (await readJson("asks.json", {}))[courseId] || [],
+  pending: asking.get(courseId) || null,
+  failed: askFailed.get(courseId) || null,
+});
+ipcMain.handle("asks:get", (_e, courseId) => asksOf(String(courseId)));
+ipcMain.handle("asks:clear", async (_e, courseId) => {
+  await editAsks((all) => void delete all[String(courseId)]);
+  askFailed.delete(String(courseId));
+  broadcast("asks:changed", await asksOf(String(courseId)));
+});
+ipcMain.handle("course:ask", async (_e, courseId, question) => {
+  const cid = String(courseId);
+  const q = String(question || "").trim().slice(0, 2000);
+  if (!q) return { error: "질문을 적어 주세요." };
+  if (asking.has(cid)) return { error: "앞 질문의 답을 찾는 중이에요." };
+  const item = { id: crypto.randomUUID(), q, at: new Date().toISOString() };
+  asking.set(cid, item);
+  askFailed.delete(cid);
+  try {
+    broadcast("asks:changed", await asksOf(cid));
+    const r = await getProcessor().ask(cid, q);
+    // 답을 기다리는 사이 과목을 지웠으면 남기지 않는다
+    if ((await readJson("courses.json", [])).some((c) => c.id === cid))
+      await editAsks((all) => void (all[cid] = [...(all[cid] || []), { ...item, ...r }].slice(-ASK_KEEP)));
+    return { ok: true };
+  } catch (e) {
+    console.error("[dasi] ask", e);
+    askFailed.set(cid, { ...item, error: friendly(e) });
+    return { ok: true }; // 실패도 asks:changed 로 알린다
+  } finally {
+    asking.delete(cid);
+    broadcast("asks:changed", await asksOf(cid));
+  }
 });
 
 /** 무료 AI 한도 요약. 라우터가 아직 안 켜졌으면 null */

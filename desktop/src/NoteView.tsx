@@ -2,7 +2,7 @@
 // 받아쓴 글로 바꿔 볼 수 있고, 마크다운으로 저장한다.
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { ModelStack } from "./AiBits";
-import { desktop, type Note, type NoteMedia, type NoteSection } from "./bridge";
+import { desktop, type AskCite, type Note, type NoteMedia, type NoteSection } from "./bridge";
 import { NoteEditor } from "./NoteEdit";
 import { clock, dropHead, html, mediaLabel, mediaOf } from "./noteParts";
 import type { Course } from "./courses";
@@ -114,7 +114,20 @@ function Transcript({ id }: { id: string }) {
   );
 }
 
-export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course?: Course; onBack: () => void }) {
+export function NoteView({
+  lecture,
+  course,
+  jump,
+  backTo,
+  onBack,
+}: {
+  lecture: Lecture;
+  course?: Course;
+  /** 질문의 근거로 열었으면 그 시각(또는 슬라이드 쪽)의 섹션으로 바로 간다 */
+  jump?: AskCite | null;
+  backTo?: string;
+  onBack: () => void;
+}) {
   const [note, setNote] = useState<Note | null>(null);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<"note" | "transcript">("note");
@@ -154,6 +167,17 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
     return () => io.disconnect();
   }, [note, tab, editing]);
 
+  useEffect(() => {
+    if (!note || !jump) return;
+    const at = jump.startSec;
+    const s =
+      at !== null
+        ? note.sections.find((x) => at >= x.startSec - 0.5 && at < x.endSec)
+        : note.sections.find((x) => mediaOf(x).some((m) => m.kind === "slide" && m.page === jump.pageNo));
+    if (s) document.getElementById(`n-${s.ord}`)?.scrollIntoView({ block: "start" });
+    // 노트를 처음 펼칠 때 한 번만. 고치고 저장할 때마다 다시 튀지 않게 한다
+  }, [!!note, jump]);
+
   const go = (key: string) => {
     setCurrent(key);
     document.getElementById(`n-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -186,7 +210,7 @@ export function NoteView({ lecture, course, onBack }: { lecture: Lecture; course
   return (
     <div className="nview">
       <button type="button" className="back" onClick={() => leave() && onBack()}>
-        <Icon name="back" /> {course?.name ?? "과목"}
+        <Icon name="back" /> {backTo ?? course?.name ?? "과목"}
       </button>
       <header className="nview__head">
         <div>

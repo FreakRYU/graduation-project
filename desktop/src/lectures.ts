@@ -26,6 +26,8 @@ export type Lecture = {
   resumed?: boolean;
   /** 앱에 들어 있는 샘플 노트 */
   sample?: boolean;
+  /** 질문에 쓰는 색인을 만든 검색 모델과 고친 시각 */
+  index?: string;
   createdAt: string;
 };
 

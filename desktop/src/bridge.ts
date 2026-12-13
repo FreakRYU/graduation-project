@@ -75,6 +75,22 @@ export type NoteMedia =
 export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[]; edited?: boolean };
 type Failed = { error: string };
 
+/** 답의 근거. lectureId 는 앱의 강의 id */
+export type AskCite = {
+  ref: number;
+  label: string;
+  lectureId: string;
+  kind: string;
+  startSec: number | null;
+  endSec: number | null;
+  pageNo: number | null;
+};
+export type Ask = { id: string; q: string; at: string; answer: string; abstained: boolean; citations: AskCite[] };
+export type Asks = { courseId: string; list: Ask[]; pending: { id: string; q: string; at: string } | null;
+  /** 마지막에 실패한 질문 */
+  failed?: { id: string; q: string; at: string; error: string } | null;
+};
+
 export type Desktop = {
   getSetup: () => Promise<Record<string, unknown>>;
   saveSetup: (patch: Record<string, unknown>) => Promise<unknown>;
@@ -108,6 +124,10 @@ export type Desktop = {
   saveNoteMd: (id: string, name: string) => Promise<{ path?: string; canceled?: boolean; error?: string }>;
   saveNoteEdit: (id: string, note: Note) => Promise<{ ok?: boolean; error?: string }>;
   resetNoteEdit: (id: string) => Promise<{ ok?: boolean; error?: string }>;
+  getAsks: (courseId: string) => Promise<Asks>;
+  ask: (courseId: string, question: string) => Promise<{ ok?: boolean; error?: string }>;
+  clearAsks: (courseId: string) => Promise<void>;
+  onAsks: (cb: (v: Asks) => void) => () => void;
   revealFile: (path: string) => Promise<void>;
   workerRestart: () => Promise<boolean>;
   onWorker: (cb: (s: WorkerStatus) => void) => () => void;
@@ -175,6 +195,9 @@ async function simTick() {
   const s2 = await simStatus();
   subs.forEach((cb) => cb(s2));
 }
+
+let previewAsks: Ask[] = [];
+const askListeners = new Set<(v: Asks) => void>();
 
 const preview: Desktop = {
   async getSetup() {
@@ -403,6 +426,47 @@ const preview: Desktop = {
   },
   async resetNoteEdit() {
     return { ok: true };
+  },
+  async getAsks(courseId) {
+    return { courseId, list: previewAsks, pending: null };
+  },
+  // 미리보기: "범위"가 들어간 질문은 답을 못 찾은 모습, "오류"는 실패한 모습
+  async ask(courseId, q) {
+    const item = { id: String(Date.now()), q, at: new Date().toISOString() };
+    const tell = (pending: Asks["pending"], failed: Asks["failed"] = null) =>
+      askListeners.forEach((f) => f({ courseId, list: previewAsks, pending, failed }));
+    tell(item);
+    await new Promise((ok) => setTimeout(ok, 900));
+    if (q.includes("오류")) {
+      tell(null, { ...item, error: "무료 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 키를 하나 더 연결해 주세요." });
+      return { ok: true };
+    }
+    const first = ((await preview.getLectures()) as { id: string; courseId: string }[]).find((l) => l.courseId === courseId);
+    const cite = { lectureId: first?.id ?? "", kind: "note" };
+    previewAsks = [
+      ...previewAsks,
+      q.includes("범위")
+        ? { ...item, answer: "", abstained: true, citations: [] }
+        : {
+            ...item,
+            abstained: false,
+            answer: "기본 주기는 `x(t) = x(t + T)` 를 만족하는 **가장 작은 T** 예요 [1].\n\n- 계수 a_k 는 한 주기 적분으로 구해요 [2]\n- 코드 `a[1]` 은 그대로 둬요",
+            citations: [
+              { ...cite, ref: 1, label: "1회차 00:00~03:38", startSec: 0, endSec: 218, pageNo: null },
+              { ...cite, ref: 2, label: "1회차 03:38~09:00", startSec: 218, endSec: 540, pageNo: null },
+            ],
+          },
+    ];
+    tell(null);
+    return { ok: true };
+  },
+  async clearAsks(courseId) {
+    previewAsks = [];
+    askListeners.forEach((f) => f({ courseId, list: [], pending: null }));
+  },
+  onAsks(cb) {
+    askListeners.add(cb);
+    return () => askListeners.delete(cb);
   },
   async revealFile() {},
   // 미리보기: 한도가 걸린 곳·얼마 안 남은 곳·넉넉한 곳이 섞인 모습

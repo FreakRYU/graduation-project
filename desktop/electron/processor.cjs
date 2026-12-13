@@ -231,6 +231,8 @@ class Processor extends EventEmitter {
       const keep = l.message && status !== "failed" ? l.message : undefined;
       await this.patch(l.id, {
         status,
+        // 방금 만든 색인은 지금 검색 모델로 만든 것이다
+        ...(status === "done" ? { index: this.indexKey(null) } : {}),
         stage: j.stage,
         progress: pct(j.progress),
         models: models(j.models) ?? l.models,
@@ -290,6 +292,58 @@ class Processor extends EventEmitter {
     return this.api("GET", `/api/lectures/${l.server.lectureId}/export/markdown?target=markdown&slides=false&figures=false`);
   }
 
+  // ---------- 과목 전체에 질문 ----------
+  /** 색인이 어떤 검색 모델과 어떤 글로 만든 것인지. 지금 값과 다르면 질문하기 전에 다시 만든다 */
+  indexKey(edited) {
+    const e = this.o.embedder?.();
+    return e ? `${e}:${edited?.editedAt || ""}` : undefined;
+  }
+
+  async freshIndex(l) {
+    const ed = await this.o.editedNote(l.id);
+    const key = this.indexKey(ed);
+    if (key && l.index === key) return;
+    const sections = ed?.sections.map((s) => ({
+      title: String(s.title || "").slice(0, 300),
+      startSec: s.startSec,
+      endSec: s.endSec,
+      pages: [...new Set((s.slides || []).map((x) => x.page))],
+      markdown: String(s.markdown || ""),
+    }));
+    await this.api("POST", `/api/lectures/${l.server.lectureId}/index`, sections ? { sections } : {});
+    await this.patch(l.id, { index: key });
+  }
+
+  /**
+   * 과목의 노트 전체에서 답을 찾는다. 외부 AI 를 끄고 올린 강의는 내용이 밖으로 나가지 않게 뺀다.
+   * 근거의 lectureId 는 앱의 강의 id 로 바꿔 돌려준다(누르면 그 노트를 연다).
+   */
+  async ask(courseId, question) {
+    const done = (await this.o.store.lectures()).filter((l) => l.courseId === courseId && l.status === "done" && l.server?.lectureId);
+    const use = done.filter((l) => l.options?.allowExternalLlm !== false);
+    if (!use.length)
+      throw new ApiError(0, done.length ? "이 과목의 강의는 모두 외부 AI를 끄고 올려서 질문할 수 없어요." : "다 만든 노트가 있어야 질문할 수 있어요.");
+    const why = await this.o.askNotReady();
+    if (why) throw new ApiError(0, why);
+    for (const l of use) await this.freshIndex(l);
+    const r = await this.api("POST", `/api/courses/${use[0].server.courseId}/ask`, { question, lectureIds: use.map((l) => l.server.lectureId) });
+    const local = new Map(use.map((l) => [l.server.lectureId, l.id]));
+    return {
+      answer: r.abstained ? "" : String(r.answer || ""),
+      abstained: !!r.abstained,
+      skipped: done.length - use.length,
+      citations: (r.citations || []).map((c) => ({
+        ref: c.ref,
+        label: c.label,
+        lectureId: local.get(c.lectureId) || "",
+        kind: c.kind,
+        startSec: c.startSec ?? null,
+        endSec: c.endSec ?? null,
+        pageNo: c.pageNo ?? null,
+      })),
+    };
+  }
+
   /** 앱에서 강의·과목을 지울 때 서버 쪽도 지운다(실패해도 앱 쪽은 지운다) */
   async forgetLecture(l) {
     if (l.server?.lectureId) await this.api("DELETE", `/api/lectures/${l.server.lectureId}`).catch(() => {});
@@ -325,7 +379,8 @@ function friendly(e) {
   if (/ENGINE_RESTARTED/.test(m)) return "앱이 꺼지는 바람에 노트 만들기가 멈췄어요. 다시 시도해 주세요.";
   if (/전사 결과가 비어/.test(m)) return "녹음에서 말소리를 찾지 못했어요. 무음 파일인지 확인해 주세요.";
   if (/No deployments|no healthy deployments|API key|AuthenticationError/i.test(m)) return "AI 연결이 안 돼요. 설정의 AI 연결에서 키를 확인해 주세요.";
+  if (/AI worker error/.test(m)) return "노트 엔진이 답을 만들지 못했어요. 잠시 뒤 다시 해 주세요.";
   return m.slice(0, 300) || "처리하다가 멈췄어요.";
 }
 
-module.exports = { Processor };
+module.exports = { Processor, friendly };

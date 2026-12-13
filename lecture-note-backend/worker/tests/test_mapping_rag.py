@@ -2,7 +2,8 @@ import numpy as np
 
 from app.embed import HashEmbedder
 from app.mapping import align, make_windows, map_slides, pages_for_range
-from app.rag import Hit, build_chunks, rrf_fuse
+from app import rag
+from app.rag import Hit, build_chunks, normalize_refs, rrf_fuse
 from conftest import make_lines
 
 
@@ -64,3 +65,22 @@ def test_build_chunks_and_citation():
     assert all(len(c["content"]) <= 900 + 20 for c in chunks)
     h = Hit(1, 5, 3, "note", 750, 910, 7, "AND 연산", "x")
     assert h.citation() == "3회차 12:30~15:10, 7쪽"
+
+
+def test_normalize_refs():
+    assert normalize_refs("가 [1, 3] 나 【2】", 3) == "가 [1][3] 나 [2]"
+    assert normalize_refs("구간 [0, 1] 과 a[9]", 3) == "구간 [0, 1] 과 a[9]"
+
+
+def test_reindex_uses_edited_sections(monkeypatch):
+    saved = {}
+    monkeypatch.setattr(rag.db, "load_pages", lambda lid: [{"page_no": 2, "text": "둘째 쪽"}])
+    monkeypatch.setattr(rag.db, "load_sections", lambda lid: [
+        {"title": "원래", "markdown": "원래 글", "start_sec": 0, "end_sec": 5, "pages": []}])
+    monkeypatch.setattr(rag.db, "save_chunks", lambda lid, chunks, emb: saved.update(lid=lid, chunks=chunks))
+    emb = HashEmbedder(64)
+    edited = [{"title": "고침", "markdown": "고친 글", "start_sec": 0, "end_sec": 5, "pages": [2]}]
+    assert rag.reindex_lecture(1, 7, 3, edited, emb) == 2
+    assert saved["lid"] == 7 and saved["chunks"][0]["content"] == "고침\n고친 글"
+    rag.reindex_lecture(1, 7, 3, None, emb)
+    assert saved["chunks"][0]["content"] == "원래\n원래 글"

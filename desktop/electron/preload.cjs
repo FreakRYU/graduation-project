@@ -37,6 +37,14 @@ contextBridge.exposeInMainWorld("desktop", {
   getTranscript: (id) => ipcRenderer.invoke("note:transcript", id),
   saveNoteMd: (id, name) => ipcRenderer.invoke("note:saveMd", id, name),
   saveNoteEdit: (id, note) => ipcRenderer.invoke("note:saveEdit", id, note),
+  getAsks: (courseId) => ipcRenderer.invoke("asks:get", courseId),
+  ask: (courseId, question) => ipcRenderer.invoke("course:ask", courseId, question),
+  clearAsks: (courseId) => ipcRenderer.invoke("asks:clear", courseId),
+  onAsks: (cb) => {
+    const fn = (_e, v) => cb(v);
+    ipcRenderer.on("asks:changed", fn);
+    return () => ipcRenderer.removeListener("asks:changed", fn);
+  },
   resetNoteEdit: (id) => ipcRenderer.invoke("note:resetEdit", id),
   revealFile: (p) => ipcRenderer.invoke("note:reveal", p),
   workerRestart: () => ipcRenderer.invoke("worker:restart"),
