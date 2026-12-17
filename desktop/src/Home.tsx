@@ -694,7 +694,15 @@ export function CoursePage({
           {[...lectures]
             .sort((a, b) => a.sessionNo - b.sessionNo)
             .map((l) => (
-              <li key={l.id} className={`lrow${l.status === "done" ? " lrow--done" : ""}`}>
+              <li
+                key={l.id}
+                className={`lrow${l.status === "done" ? " lrow--done" : ""}`}
+                onClick={(e) => {
+                  // 줄 아무 데나 누르면 노트로. 지우기 같은 단추는 제 일만 한다
+                  if (l.status !== "done" || (e.target as Element).closest("button, a, input")) return;
+                  onOpenNote(l);
+                }}
+              >
                 <span className="lrow__no">{l.sessionNo}</span>
                 <span className="lrow__main">
                   {l.status === "done" ? (

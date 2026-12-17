@@ -4269,3 +4269,12 @@ details.nsec--summary:not([open]) {
   color: #fff;
   text-decoration: underline;
 }
+
+/* 노트가 다 된 회차는 줄 전체를 눌러 연다 */
+.lrow--done {
+  cursor: pointer;
+}
+.lrow--done:hover .lrow__open .icon {
+  opacity: 1;
+  transform: none;
+}
