@@ -247,3 +247,20 @@ export function withRefs(md: string, cites: { ref: number }[]) {
   return root.innerHTML;
 }
 
+
+/** LLM 이 쓴 **굵게** 가 괄호·한글 바로 앞뒤에서 깨지지 않게 미리 <strong> 으로 바꾼다 */
+export const boldFix = (md: string) =>
+  md
+    .split("\n")
+    .map((line) => {
+      // AI 가 굵게를 겹쳐 쓴 줄(**A **B****)은 처음과 마지막 ** 만 남긴다
+      let l = line.replace(/\*{4,}/g, "**");
+      const marks = l.match(/\*\*/g)?.length ?? 0;
+      if (marks > 2 && marks % 2 === 1) {
+        const first = l.indexOf("**");
+        const last = l.lastIndexOf("**");
+        l = l.slice(0, first + 2) + l.slice(first + 2, last).replace(/\*\*/g, "") + l.slice(last);
+      }
+      return l.replace(/\*\*([^*\n]{1,200}?)\*\*/g, "<strong>$1</strong>");
+    })
+    .join("\n");

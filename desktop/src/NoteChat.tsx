@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, useLayoutEffect,
 import { desktop, type Ask, type AskCite, type Asks } from "./bridge";
 import { ModelStack } from "./AiBits";
 import { Icon } from "./Home";
-import { clock, withRefs } from "./noteParts";
+import { boldFix, clock, withRefs } from "./noteParts";
 
 export const askKey = (lectureId: string) => `lecture:${lectureId}`;
 
@@ -226,22 +226,6 @@ export function AskDock({ open, onOpen, onClose, onSend, busy }: {
   );
 }
 
-/** LLM 이 쓴 **굵게** 가 괄호·한글 바로 앞뒤에서 깨지지 않게 미리 <strong> 으로 바꾼다 */
-const boldFix = (md: string) =>
-  md
-    .split("\n")
-    .map((line) => {
-      // AI 가 굵게를 겹쳐 쓴 줄(**A **B****)은 처음과 마지막 ** 만 남긴다
-      let l = line.replace(/\*{4,}/g, "**");
-      const marks = l.match(/\*\*/g)?.length ?? 0;
-      if (marks > 2 && marks % 2 === 1) {
-        const first = l.indexOf("**");
-        const last = l.lastIndexOf("**");
-        l = l.slice(0, first + 2) + l.slice(first + 2, last).replace(/\*\*/g, "") + l.slice(last);
-      }
-      return l.replace(/\*\*([^*\n]{1,200}?)\*\*/g, "<strong>$1</strong>");
-    })
-    .join("\n");
 
 const citeWhere = (c: AskCite) => (c.kind === "speech" ? "교수님 말" : c.head || c.section || c.label);
 

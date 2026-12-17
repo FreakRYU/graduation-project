@@ -5,7 +5,7 @@ import { desktop, type Ask, type AskCite, type Asks } from "./bridge";
 import { colorOf, type Course } from "./courses";
 import { Icon } from "./Home";
 import type { Lecture } from "./lectures";
-import { withRefs } from "./noteParts";
+import { boldFix, withRefs } from "./noteParts";
 
 function Answer({ a, lectures, onCite }: { a: Ask; lectures: Lecture[]; onCite: (c: AskCite) => void }) {
   // 긴 섹션은 여러 조각으로 나눠 찾기 때문에 같은 시각의 근거가 여러 번 나온다. 아래 목록에서는 하나로 묶는다
@@ -15,7 +15,7 @@ function Answer({ a, lectures, onCite }: { a: Ask; lectures: Lecture[]; onCite: 
     if (same) same.push(c);
     else groups.push([c]);
   }
-  const out = useMemo(() => (a.abstained ? "" : withRefs(a.answer, a.citations)), [a]);
+  const out = useMemo(() => (a.abstained ? "" : withRefs(boldFix(a.answer), a.citations)), [a]);
   if (a.abstained)
     return (
       <div className="qa__a qa__a--held">
