@@ -1081,11 +1081,59 @@ app.whenReady().then(async () => {
   if (!first) return;
   protocol.handle("dasi-audio", (req) => serveAudio(req).catch((e) => new Response(String(e?.message || e), { status: 500 })));
   createWindow();
+  startUpdater();
   if ((await readJson("setup.json", {})).finished) getServices().start();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+// ---------- 자동 업데이트 ----------
+// 설치본만: GitHub Releases(FreakRYU/dasi)에 새 버전이 올라오면 뒤에서 받아 두고(NSIS 차등 업데이트),
+// 사용자가 "다시 시작해서 업데이트"를 누르거나 다음에 앱을 끌 때 조용히 설치한다.
+let updater = null;
+let updateState = { state: "idle" };
+const setUpdate = (s) => {
+  updateState = s;
+  broadcast("update:changed", { ...updateState, current: app.getVersion() });
+};
+function startUpdater() {
+  if (!app.isPackaged || updater) return;
+  try {
+    // 설치본은 node_modules 를 싣지 않으므로 빌드 때 한 파일로 묶어 둔다 (scripts/vendor-updater.mjs)
+    updater = require("./vendor/electron-updater.cjs").autoUpdater;
+  } catch (e) {
+    console.error("[dasi] updater", e);
+    return;
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.logger = { info() {}, warn: (m) => console.warn("[dasi] update", m), error: (m) => console.error("[dasi] update", m), debug() {} };
+  updater.on("checking-for-update", () => updateState.state !== "ready" && setUpdate({ ...updateState, state: "checking" }));
+  updater.on("update-not-available", () => setUpdate({ state: "latest" }));
+  updater.on("update-available", (i) => setUpdate({ state: "downloading", version: i.version, percent: 0 }));
+  updater.on("download-progress", (p) => setUpdate({ state: "downloading", version: updateState.version, percent: Math.floor(p.percent || 0) }));
+  updater.on("update-downloaded", (i) => setUpdate({ state: "ready", version: i.version }));
+  updater.on("error", (e) => {
+    // 받아 둔 게 있으면 그대로 두고, 아니면 조용히 다음 확인을 기다린다
+    if (updateState.state !== "ready") setUpdate({ state: "error", version: updateState.version, error: String(e?.message || e).slice(0, 200) });
+  });
+  const check = () => updater.checkForUpdates().catch(() => {});
+  setTimeout(check, 20_000);
+  setInterval(check, 3 * 3600_000);
+}
+ipcMain.handle("update:get", () => ({ ...updateState, current: app.getVersion(), packaged: app.isPackaged }));
+ipcMain.handle("update:check", async () => {
+  if (!updater) return { error: app.isPackaged ? "업데이트를 확인하지 못했어요." : "설치본에서만 업데이트를 확인해요." };
+  await updater.checkForUpdates().catch(() => {});
+  return { ok: true };
+});
+ipcMain.handle("update:install", () => {
+  if (!updater || updateState.state !== "ready") return { error: "받아 둔 새 버전이 없어요." };
+  // 조용히 설치하고 다시 켠다. 엔진(Postgres 등)은 before-quit 에서 먼저 멈춘다
+  setImmediate(() => updater.quitAndInstall(true, true));
+  return { ok: true };
+});
+
 let quitting = false;
 app.on("before-quit", (e) => {
   if (quitting || !services) return;

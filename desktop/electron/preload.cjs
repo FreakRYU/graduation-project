@@ -48,6 +48,14 @@ contextBridge.exposeInMainWorld("desktop", {
     return () => ipcRenderer.removeListener("asks:changed", fn);
   },
   resetNoteEdit: (id) => ipcRenderer.invoke("note:resetEdit", id),
+  getUpdate: () => ipcRenderer.invoke("update:get"),
+  checkUpdate: () => ipcRenderer.invoke("update:check"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  onUpdate: (cb) => {
+    const fn = (_e, v) => cb(v);
+    ipcRenderer.on("update:changed", fn);
+    return () => ipcRenderer.removeListener("update:changed", fn);
+  },
   extraList: (id) => ipcRenderer.invoke("note:extraList", id),
   extraAdd: (id, name, bytes) => ipcRenderer.invoke("note:extraAdd", id, name, bytes),
   extraRead: (id, name) => ipcRenderer.invoke("note:extraRead", id, name),

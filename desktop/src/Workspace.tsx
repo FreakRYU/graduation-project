@@ -11,6 +11,7 @@ import {
   type Semester,
 } from "./courses";
 import { Downloads, Engine, percent, useDownloads, useWorker } from "./Downloads";
+import { UpdatePill } from "./UpdatePill";
 import {
   ConfirmDelete,
   ConfirmLecture,
@@ -200,6 +201,7 @@ export default function Workspace({
               : "모델 받기 전"}
         </button>
       )}
+      <UpdatePill />
       {!course && view === "home" && (
         <label className="term">
           <span className="sr">학기</span>

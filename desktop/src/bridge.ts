@@ -101,6 +101,17 @@ export type Asks = { courseId: string; list: Ask[]; pending: { id: string; q: st
   failed?: { id: string; q: string; at: string; error: string } | null;
 };
 
+export type Update = {
+  state: "idle" | "checking" | "latest" | "downloading" | "ready" | "error";
+  /** 새 버전 */
+  version?: string;
+  percent?: number;
+  error?: string;
+  /** 지금 버전 */
+  current?: string;
+  packaged?: boolean;
+};
+
 export type Desktop = {
   getSetup: () => Promise<Record<string, unknown>>;
   saveSetup: (patch: Record<string, unknown>) => Promise<unknown>;
@@ -150,6 +161,11 @@ export type Desktop = {
   askNote: (lectureId: string, question: string) => Promise<{ ok?: boolean; error?: string }>;
   clearAsks: (courseId: string) => Promise<void>;
   onAsks: (cb: (v: Asks) => void) => () => void;
+  /** 자동 업데이트 (설치본만) */
+  getUpdate: () => Promise<Update>;
+  checkUpdate: () => Promise<{ ok?: boolean; error?: string }>;
+  installUpdate: () => Promise<{ ok?: boolean; error?: string }>;
+  onUpdate: (cb: (v: Update) => void) => () => void;
   revealFile: (path: string) => Promise<void>;
   workerRestart: () => Promise<boolean>;
   onWorker: (cb: (s: WorkerStatus) => void) => () => void;
@@ -514,6 +530,18 @@ const preview: Desktop = {
   onAsks(cb) {
     askListeners.add(cb);
     return () => askListeners.delete(cb);
+  },
+  async getUpdate() {
+    return { state: "idle", current: "0.0.0", packaged: false };
+  },
+  async checkUpdate() {
+    return { ok: true };
+  },
+  async installUpdate() {
+    return { ok: true };
+  },
+  onUpdate() {
+    return () => {};
   },
   async revealFile() {},
   // 미리보기: 한도가 걸린 곳·얼마 안 남은 곳·넉넉한 곳이 섞인 모습

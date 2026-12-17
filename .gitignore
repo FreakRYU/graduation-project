@@ -25,3 +25,7 @@ data/
 *.m4a
 *.wav
 *.mp3
+
+# 공개 저장소에 넣지 않는 것: 보고서(학번·지도교수 자료), 실제 수업으로 만든 샘플 노트
+midterm-report/
+lecture-note-backend/samples/
