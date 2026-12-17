@@ -162,7 +162,9 @@ export function piecesOf(body: string, media: NoteMedia[]): Piece[] {
 
 /** 그림 하나를 가리키는 이름 (같은 노트 안에서 겹치지 않는다) */
 export const mediaKey = (m: NoteMedia) =>
-  m.kind === "slide" ? `slide:${m.page}:${m.startSec}` : `${m.kind}:${m.url}`;
+  (m.kind === "slide" ? `slide:${m.page}:${m.startSec}` : `${m.kind}:${m.url}`) + (m.cid ? `:${m.cid}` : "");
+/** 복사해 넣은 그림에 붙이는 이름 (원본과 구별) */
+export const newCid = () => Math.random().toString(36).slice(2, 10);
 
 /**
  * 글 조각 안에서 그림을 놓을 수 있는 자리: 화면의 블록(문단·소제목·표…)과 목록 줄(li)마다 그 줄이 시작하는 글자 위치.
@@ -216,3 +218,32 @@ export function moveMedia(note: Note, key: string, toOrd: number, at: number): N
   }
   return { ...note, sections };
 }
+
+/** 답의 [1] 을 누를 수 있는 번호로 바꾼다. 코드 안의 a[1] 같은 글자는 건드리지 않는다 */
+export function withRefs(md: string, cites: { ref: number }[]) {
+  const known = new Set(cites.map((c) => c.ref));
+  const root = document.createElement("div");
+  root.innerHTML = html(md);
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walk.nextNode()) texts.push(walk.currentNode as Text);
+  for (const t of texts) {
+    if (t.parentElement?.closest("code, pre") || !/\[\d+\]/.test(t.data)) continue;
+    const parts = t.data.split(/\[(\d+)\]/);
+    t.replaceWith(
+      ...parts.map((p, i) => {
+        if (i % 2 === 0) return p;
+        if (!known.has(Number(p))) return `[${p}]`;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "qa__ref";
+        b.dataset.ref = p;
+        b.textContent = p;
+        b.setAttribute("aria-label", `근거 ${p}번 노트 열기`);
+        return b;
+      }),
+    );
+  }
+  return root.innerHTML;
+}
+

@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     # ---- RAG ----
     rag_candidates: int = 15  # 재순위할 후보 수. 30 → 15 로 줄여도 OT 질문 10개 정확도는 같았다
     rag_top_k: int = 6
+    # 질문 캐시 (app/rag_cache.py). 같은 노트에 뜻이 같은 질문이면 저장해 둔 답을 쓴다
+    rag_cache: bool = True
+    rag_cache_sim: float = 0.93        # BGE-M3 같은 의미 임베딩일 때 같은 질문으로 볼 코사인 유사도
+    rag_cache_sim_hash: float = 0.985  # 글자 해시 임베딩은 뜻을 모르므로 거의 같은 글일 때만
     chunk_chars: int = 900
 
 

@@ -73,7 +73,7 @@ export type NoteMedia = (
   | { kind: "slide"; url: string; page: number; startSec: number; endSec: number }
   | { kind: "figure"; url: string }
   | { kind: "photo"; url: string; name?: string }
-) & { at?: number };
+) & { at?: number; cid?: string };
 export type HeadTimes = Record<string, Record<string, number>>;
 export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[]; edited?: boolean };
 type Failed = { error: string };
@@ -87,8 +87,15 @@ export type AskCite = {
   startSec: number | null;
   endSec: number | null;
   pageNo: number | null;
+  /** 노트 챗봇: 대제목(구간)과 소제목 */
+  section?: string;
+  head?: string;
 };
-export type Ask = { id: string; q: string; at: string; answer: string; abstained: boolean; citations: AskCite[] };
+export type Ask = { id: string; q: string; at: string; answer: string; abstained: boolean; citations: AskCite[];
+  /** 뜻이 같은 앞 질문의 답을 캐시에서 꺼냈으면 true */
+  cached?: boolean;
+  /** 답을 쓴 AI 모델 */
+  models?: { provider: string; model: string; calls: number }[] };
 export type Asks = { courseId: string; list: Ask[]; pending: { id: string; q: string; at: string } | null;
   /** 마지막에 실패한 질문 */
   failed?: { id: string; q: string; at: string; error: string } | null;
@@ -130,10 +137,17 @@ export type Desktop = {
   saveNoteEdit: (id: string, note: Note) => Promise<{ ok?: boolean; error?: string }>;
   resetNoteEdit: (id: string) => Promise<{ ok?: boolean; error?: string }>;
   /** 소제목마다 고른 녹음 시각: { 섹션 ord: { 소제목 글: 초 } } */
+  /** 고치기 화면 오른쪽에 더 올린 PDF 이름들 (올린 순서) */
+  extraList: (id: string) => Promise<string[] | Failed>;
+  extraAdd: (id: string, name: string, bytes: ArrayBuffer) => Promise<{ name?: string; error?: string }>;
+  extraRead: (id: string, name: string) => Promise<Uint8Array | Failed>;
+  extraRemove: (id: string, name: string) => Promise<{ ok?: boolean; error?: string }>;
   getHeadTimes: (id: string) => Promise<HeadTimes>;
   setHeadTimes: (id: string, times: HeadTimes) => Promise<{ ok?: boolean; error?: string }>;
   getAsks: (courseId: string) => Promise<Asks>;
   ask: (courseId: string, question: string) => Promise<{ ok?: boolean; error?: string }>;
+  /** 노트 하나에만 묻기. 대화는 getAsks("lecture:<id>") 로 읽는다 */
+  askNote: (lectureId: string, question: string) => Promise<{ ok?: boolean; error?: string }>;
   clearAsks: (courseId: string) => Promise<void>;
   onAsks: (cb: (v: Asks) => void) => () => void;
   revealFile: (path: string) => Promise<void>;
@@ -439,6 +453,18 @@ const preview: Desktop = {
   async resetNoteEdit() {
     return { ok: true };
   },
+  async extraList() {
+    return [];
+  },
+  async extraAdd() {
+    return { error: "미리보기에서는 PDF를 올릴 수 없어요." };
+  },
+  async extraRead() {
+    return { error: "미리보기에서는 열 수 없어요." };
+  },
+  async extraRemove() {
+    return { ok: true };
+  },
   async getHeadTimes() {
     return {};
   },
@@ -449,6 +475,9 @@ const preview: Desktop = {
     return { courseId, list: previewAsks, pending: null };
   },
   // 미리보기: "범위"가 들어간 질문은 답을 못 찾은 모습, "오류"는 실패한 모습
+  async askNote(lectureId, q) {
+    return this.ask(`lecture:${lectureId}`, q);
+  },
   async ask(courseId, q) {
     const item = { id: String(Date.now()), q, at: new Date().toISOString() };
     const tell = (pending: Asks["pending"], failed: Asks["failed"] = null) =>

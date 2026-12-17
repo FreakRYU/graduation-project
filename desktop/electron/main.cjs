@@ -601,6 +601,7 @@ function getProcessor() {
   if (!processor) {
     processor = new Processor({
       serverUrl: () => services?.serverUrl() ?? null,
+      worker: () => services?.workerInfo() ?? null,
       store: {
         lectures: () => readJson("lectures.json", []),
         saveLectures: (l) => writeJson("lectures.json", l),
@@ -681,13 +682,14 @@ function oneSlideEach(n) {
   const owner = new Map();
   for (const s of n.sections || [])
     for (const m of s.media || [])
-      if (m.kind === "slide") {
+      if (m.kind === "slide" && !m.cid) {
         const dur = (m.endSec ?? 0) - (m.startSec ?? 0);
         if (!owner.has(m.page) || dur > owner.get(m.page).dur) owner.set(m.page, { dur, m });
       }
   for (const s of n.sections || []) {
     if (!s.media) continue;
-    s.media = s.media.filter((m) => m.kind !== "slide" || owner.get(m.page).m === m);
+    // 사용자가 복사해 넣은 슬라이드(cid)는 일부러 겹친 것이라 남긴다
+    s.media = s.media.filter((m) => m.kind !== "slide" || m.cid || owner.get(m.page).m === m);
     s.slides = (s.slides || []).filter((x) => s.media.some((m) => m.kind === "slide" && m.page === x.page));
   }
   return n;
@@ -746,6 +748,48 @@ ipcMain.handle("note:setHeadTimes", async (_e, id, times) => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f + ".tmp", JSON.stringify(clean), "utf8");
     await fs.rename(f + ".tmp", f);
+    return { ok: true };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+// 고치기 화면 오른쪽에 더 올린 PDF (강의자료·필기). 강의 폴더의 extra/ 에 둔다
+const extraDir = async (id) => path.join(path.dirname(await editFile(id)), "extra");
+const safePdfName = (n) => (path.basename(String(n || "자료.pdf")).replace(/[\\/:*?"<>|]/g, "_").replace(/\.pdf$/i, "") || "자료").slice(0, 80) + ".pdf";
+ipcMain.handle("note:extraList", async (_e, id) => {
+  try {
+    const dir = await extraDir(id);
+    const names = (await fs.readdir(dir).catch(() => [])).filter((n) => n.toLowerCase().endsWith(".pdf"));
+    const out = [];
+    for (const n of names) out.push({ name: n, at: (await fs.stat(path.join(dir, n))).mtimeMs });
+    return out.sort((a, b) => a.at - b.at).map((x) => x.name);
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("note:extraAdd", async (_e, id, name, bytes) => {
+  try {
+    if (!bytes || bytes.byteLength > 200 * 1024 * 1024) throw new Error("200MB보다 큰 PDF는 올릴 수 없어요.");
+    const dir = await extraDir(id);
+    await fs.mkdir(dir, { recursive: true });
+    let n = safePdfName(name);
+    for (let i = 2; await fs.stat(path.join(dir, n)).then(() => true, () => false); i++) n = safePdfName(name).replace(/\.pdf$/, ` (${i}).pdf`);
+    await fs.writeFile(path.join(dir, n), Buffer.from(bytes));
+    return { name: n };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("note:extraRead", async (_e, id, name) => {
+  try {
+    return new Uint8Array(await fs.readFile(path.join(await extraDir(id), path.basename(String(name)))));
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+ipcMain.handle("note:extraRemove", async (_e, id, name) => {
+  try {
+    await fs.rm(path.join(await extraDir(id), path.basename(String(name))), { force: true });
     return { ok: true };
   } catch (err) {
     return { error: String(err?.message || err) };
@@ -886,8 +930,80 @@ ipcMain.handle("asks:clear", async (_e, courseId) => {
   askFailed.delete(String(courseId));
   broadcast("asks:changed", await asksOf(String(courseId)));
 });
-ipcMain.handle("course:ask", async (_e, courseId, question) => {
-  const cid = String(courseId);
+// 노트 하나에만 묻기: 대화는 asks.json 의 "lecture:<id>" 칸에 둔다
+ipcMain.handle("note:ask", async (_e, lectureId, question) => {
+  const l = (await readJson("lectures.json", [])).find((x) => x.id === lectureId);
+  if (!l) return { error: "이 강의를 찾지 못했어요." };
+  return askInto(
+    `lecture:${lectureId}`,
+    question,
+    async (q) => {
+      // 지금 보이는 노트(고친 글·고른 소제목 시각 포함)를 소제목 조각으로 잘라 보낸다. 슬라이드 글은 넣지 않는다
+      const p = getProcessor();
+      const note = (await editedNote(lectureId)) || (await p.note(lectureId));
+      let heads = {};
+      try {
+        heads = JSON.parse(await fs.readFile(await headTimesFile(lectureId), "utf8"));
+      } catch {}
+      const lines = await p.transcript(lectureId).catch(() => []);
+      return p.askNote(l, q, noteChunks(note, heads), Array.isArray(lines) ? lines.map((x) => ({ startSec: x.startSec, endSec: x.endSec, text: x.text })) : []);
+    },
+    () => true,
+  );
+});
+ipcMain.handle("course:ask", async (_e, courseId, question) =>
+  askInto(String(courseId), question, (q) => getProcessor().ask(String(courseId), q), async () =>
+    (await readJson("courses.json", [])).some((c) => c.id === String(courseId)),
+  ),
+);
+/** 노트 → 챗봇이 찾을 조각. 소제목(###)마다 하나, 시각은 고른 소제목 시각 또는 글 위치로 짐작한 시각 */
+const plainMd = (t) =>
+  String(t || "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+const headText = (t) => t.replace(/\*\*|__|[*_`$]/g, "").replace(/\[(.*?)\]\([^)]*\)/g, "$1").trim();
+function noteChunks(note, heads) {
+  const out = [];
+  if (note?.summaryMd?.trim()) out.push({ id: "sum", section: "요약", head: "", startSec: null, endSec: null, text: plainMd(note.summaryMd).slice(0, 6000) });
+  for (const s of note?.sections || []) {
+    const md = String(s.markdown || "").replace(/^\s*(?:#{1,2} [^\n]*|### \[[^\n]*)\n+/, "");
+    const total = Math.max(1, md.length);
+    const span = Math.max(0, s.endSec - s.startSec);
+    const blocks = [];
+    const re = /^###\s+(.+)$/gm;
+    let last = 0;
+    let head = "";
+    for (let m; (m = re.exec(md)); ) {
+      blocks.push({ head, from: last, to: m.index });
+      head = headText(m[1]);
+      last = m.index;
+    }
+    blocks.push({ head, from: last, to: md.length });
+    const mine = heads?.[String(s.ord)] || {};
+    const timed = blocks
+      .filter((b) => b.head || plainMd(md.slice(b.from, b.to)).replace(/^###.*$/m, "").trim())
+      .map((b) => ({ ...b, t: b.head && mine[b.head] != null ? Number(mine[b.head]) : b.head ? Math.round(s.startSec + (b.from / total) * span) : s.startSec }));
+    timed.forEach((b, i) => {
+      const body = plainMd(md.slice(b.from, b.to).replace(/^###\s+.+$/m, ""));
+      if (!body) return;
+      const end = Math.max(b.t, Math.min(timed[i + 1]?.t ?? s.endSec, s.endSec));
+      // 너무 긴 소제목은 문단으로 나눈다(시각은 같게)
+      const parts = [];
+      let cur = "";
+      for (const para of body.split(/\n\s*\n/)) {
+        if (cur && cur.length + para.length > 1400) (parts.push(cur), (cur = ""));
+        cur = cur ? `${cur}\n\n${para}` : para;
+      }
+      if (cur) parts.push(cur);
+      parts.forEach((text, k) => out.push({ id: `${s.ord}:${i}:${k}`, section: s.title, head: b.head || s.title, startSec: b.t, endSec: end, text: text.slice(0, 6000) }));
+    });
+  }
+  return out.slice(0, 600);
+}
+
+async function askInto(cid, question, run, keep) {
   const q = String(question || "").trim().slice(0, 2000);
   if (!q) return { error: "질문을 적어 주세요." };
   if (asking.has(cid)) return { error: "앞 질문의 답을 찾는 중이에요." };
@@ -896,9 +1012,9 @@ ipcMain.handle("course:ask", async (_e, courseId, question) => {
   askFailed.delete(cid);
   try {
     broadcast("asks:changed", await asksOf(cid));
-    const r = await getProcessor().ask(cid, q);
+    const r = await run(q);
     // 답을 기다리는 사이 과목을 지웠으면 남기지 않는다
-    if ((await readJson("courses.json", [])).some((c) => c.id === cid))
+    if (await keep())
       await editAsks((all) => void (all[cid] = [...(all[cid] || []), { ...item, ...r }].slice(-ASK_KEEP)));
     return { ok: true };
   } catch (e) {
@@ -909,7 +1025,7 @@ ipcMain.handle("course:ask", async (_e, courseId, question) => {
     asking.delete(cid);
     broadcast("asks:changed", await asksOf(cid));
   }
-});
+}
 
 /** 무료 AI 한도 요약. 라우터가 아직 안 켜졌으면 null */
 ipcMain.handle("ai:quota", async () => {

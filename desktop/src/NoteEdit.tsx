@@ -6,7 +6,8 @@ import { gfm } from "turndown-plugin-gfm";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from "react";
 import type { Note, NoteMedia, NoteSection } from "./bridge";
 import { Icon } from "./Home";
-import { clock, dropHead, html, markBoldItems, mediaLabel, mediaOf, piecesOf } from "./noteParts";
+import { clock, dropHead, html, markBoldItems, mediaLabel, mediaOf, newCid, piecesOf } from "./noteParts";
+import { ExtraPdfs } from "./ExtraPdfs";
 
 const td = new TurndownService({ headingStyle: "atx", bulletListMarker: "-", codeBlockStyle: "fenced", emDelimiter: "*" });
 td.use(gfm);
@@ -311,11 +312,13 @@ type Spot = { k: number; j: number; at: number; y?: number } | null;
 
 export function NoteEditor({
   note,
+  lectureId,
   onCancel,
   onSave,
   onDirty,
 }: {
   note: Note;
+  lectureId: string;
   onCancel: () => void;
   onSave: (n: Note) => Promise<string | null>;
   onDirty: (dirty: boolean) => void;
@@ -325,6 +328,7 @@ export function NoteEditor({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const drag = useRef<Drag>(null);
+  const ext = useRef<NoteMedia | null>(null); // 오른쪽 PDF 칸에서 끌어 오는 쪽 그림
   const [spot, setSpot] = useState<Spot>(null);
   const pick = useRef<HTMLInputElement>(null);
   const pickFor = useRef(0);
@@ -492,13 +496,13 @@ export function NoteEditor({
   const pasteMedia = (k: number, j: number, at: number, text?: string) => {
     const c = copied.current;
     if (!c || (text !== undefined && text.trim() !== c.mark)) return false;
-    place(k, j, at, [{ ...c.m }]);
+    place(k, j, at, [{ ...c.m, cid: newCid() }]); // 원본과 구별해야 다시 열 때 겹친 슬라이드로 지워지지 않는다
     setPicked(null);
     setTip("붙여 넣었어요. 같은 슬라이드를 또 넣으려면 다른 자리에서 Ctrl+V 하세요.");
     return true;
   };
 
-  const accepts = (e: DragEvent) => !!drag.current || e.dataTransfer.types.includes("Files");
+  const accepts = (e: DragEvent) => !!drag.current || !!ext.current || e.dataTransfer.types.includes("Files");
   // 그림 묶음 위: 그림의 위/아래 절반(그림은 노트 폭으로 한 줄에 하나), 빈 곳이면 맨 뒤
   const overGroup = (k: number, j: number, i: number, len: number) => (e: DragEvent) => {
     if (!accepts(e)) return;
@@ -508,7 +512,8 @@ export function NoteEditor({
     let at = len;
     if (i >= 0) {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      at = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+      // 넘겨 보기 묶음(여러 장)은 가로로 늘어서므로 좌우 절반, 한 장이면 위아래 절반
+      at = len > 1 ? (e.clientX > r.left + r.width / 2 ? i + 1 : i) : e.clientY > r.top + r.height / 2 ? i + 1 : i;
     }
     if (spot?.k !== k || spot.j !== j || spot.at !== at) setSpot({ k, j, at });
   };
@@ -538,7 +543,10 @@ export function NoteEditor({
     const at = spot?.k === k && spot.j === j ? spot.at : 0;
     setSpot(null);
     if (drag.current) place(k, j, at);
-    else {
+    else if (ext.current) {
+      place(k, j, at, [{ ...ext.current }]);
+      ext.current = null;
+    } else {
       const files = imageFiles(e);
       if (files.length) void addFiles(k, j, at, files);
     }
@@ -640,6 +648,7 @@ export function NoteEditor({
   };
 
   return (
+    <div className="nedit-split">
     <div className="npaper nedit" ref={root}>
       <div className="nedit__bar">
         <Tools onBlock={resplit} />
@@ -647,7 +656,7 @@ export function NoteEditor({
           <button type="button" className="btn btn--line" onClick={onCancel} disabled={busy}>
             취소
           </button>
-          <button type="button" className="btn" onClick={save} disabled={busy || !dirty}>
+          <button type="button" className="btn btn--main nedit__save" onClick={save} disabled={busy || !dirty}>
             {busy ? "저장하는 중…" : "저장"}
           </button>
         </div>
@@ -702,7 +711,10 @@ export function NoteEditor({
                 ) : (
                   <div
                     key={p.key}
-                    className={`nedit__media${spot?.k === k && spot.j === j ? " is-over" : ""}${p.items.length ? "" : " is-empty"}`}
+                    className={`nedit__media${spot?.k === k && spot.j === j ? " is-over" : ""}${p.items.length ? "" : " is-empty"}${
+                      p.items.length > 1 ? " is-gallery" : ""
+                    }`}
+                    data-count={p.items.length}
                     onDragOver={overGroup(k, j, -1, p.items.length)}
                     onDragLeave={leave}
                     onDrop={dropAt(k, j)}
@@ -750,7 +762,7 @@ export function NoteEditor({
                         <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽` : m.kind === "figure" ? "그림" : "사진"}</span>
                         <div className="nedit__tileacts">
                           <button type="button" aria-label={`${mediaLabel(m, s.title)} 앞으로`} disabled={i === 0} onClick={() => nudge(k, j, i, -1)}>
-                            ↑
+                            {p.items.length > 1 ? "←" : "↑"}
                           </button>
                           <button
                             type="button"
@@ -758,7 +770,7 @@ export function NoteEditor({
                             disabled={i === p.items.length - 1}
                             onClick={() => nudge(k, j, i, 1)}
                           >
-                            ↓
+                            {p.items.length > 1 ? "→" : "↓"}
                           </button>
                           <button
                             type="button"
@@ -812,6 +824,14 @@ export function NoteEditor({
           if (files.length) void addFiles(k, 0, first.t === "media" ? first.items.length : 0, files);
         }}
       />
+    </div>
+    <ExtraPdfs
+      lectureId={lectureId}
+      onDrag={(m) => {
+        ext.current = m;
+        if (!m) setSpot(null);
+      }}
+    />
     </div>
   );
 }

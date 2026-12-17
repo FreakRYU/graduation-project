@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld("desktop", {
   sendNotion: (id) => ipcRenderer.invoke("note:notion", id),
   saveNoteEdit: (id, note) => ipcRenderer.invoke("note:saveEdit", id, note),
   getAsks: (courseId) => ipcRenderer.invoke("asks:get", courseId),
+  askNote: (lectureId, question) => ipcRenderer.invoke("note:ask", lectureId, question),
   ask: (courseId, question) => ipcRenderer.invoke("course:ask", courseId, question),
   clearAsks: (courseId) => ipcRenderer.invoke("asks:clear", courseId),
   onAsks: (cb) => {
@@ -47,6 +48,10 @@ contextBridge.exposeInMainWorld("desktop", {
     return () => ipcRenderer.removeListener("asks:changed", fn);
   },
   resetNoteEdit: (id) => ipcRenderer.invoke("note:resetEdit", id),
+  extraList: (id) => ipcRenderer.invoke("note:extraList", id),
+  extraAdd: (id, name, bytes) => ipcRenderer.invoke("note:extraAdd", id, name, bytes),
+  extraRead: (id, name) => ipcRenderer.invoke("note:extraRead", id, name),
+  extraRemove: (id, name) => ipcRenderer.invoke("note:extraRemove", id, name),
   getHeadTimes: (id) => ipcRenderer.invoke("note:headTimes", id),
   setHeadTimes: (id, times) => ipcRenderer.invoke("note:setHeadTimes", id, times),
   revealFile: (p) => ipcRenderer.invoke("note:reveal", p),

@@ -6,13 +6,14 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from dataclasses import dataclass
 
 import numpy as np
 
-from . import db
+from . import db, rag_cache
 from .llm import LLM
 from .textproc import fmt_ts, tokenize
 
@@ -157,8 +158,16 @@ def rrf_fuse(*ranked: list[Hit], k: int = RRF_K) -> list[Hit]:
     return out
 
 
-def search(query: str, course_id: int, lecture_ids, embedder, reranker, *, candidates: int, top_k: int) -> list[Hit]:
-    qvec = embedder.embed([query])[0]
+def search(query: str, course_id: int, lecture_ids, embedder, reranker, *, candidates: int, top_k: int,
+           qvec: np.ndarray | None = None, version: str | None = None) -> list[Hit]:
+    """version(색인 지문)을 주면 같은 질문·같은 범위의 검색 결과를 메모리 캐시에서 꺼내 쓴다"""
+    key = (rag_cache.normalize(query), rag_cache.scope_key(course_id, lecture_ids), version, candidates, top_k) if version else None
+    if key is not None:
+        cached = rag_cache.retrievals.get(key)
+        if cached is not None:
+            return [copy.copy(h) for h in cached]
+    if qvec is None:
+        qvec = rag_cache.embed_query(embedder, query)
     fused = rrf_fuse(vector_search(qvec, course_id, lecture_ids, candidates),
                      keyword_search(query, course_id, lecture_ids, candidates))[:candidates]
     scores = reranker.score(query, [h.content for h in fused]) if fused else None
@@ -166,7 +175,10 @@ def search(query: str, course_id: int, lecture_ids, embedder, reranker, *, candi
         for h, s in zip(fused, scores):
             h.rerank = s
         fused.sort(key=lambda h: -(h.rerank or 0))
-    return fused[:top_k]
+    out = fused[:top_k]
+    if key is not None:
+        rag_cache.retrievals.put(key, [copy.copy(h) for h in out])
+    return out
 
 
 # ------------------------------------------------------------ 답변

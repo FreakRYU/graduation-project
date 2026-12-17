@@ -346,8 +346,10 @@ class Processor extends EventEmitter {
    * 과목의 노트 전체에서 답을 찾는다. 외부 AI 를 끄고 올린 강의는 내용이 밖으로 나가지 않게 뺀다.
    * 근거의 lectureId 는 앱의 강의 id 로 바꿔 돌려준다(누르면 그 노트를 연다).
    */
-  async ask(courseId, question) {
-    const done = (await this.o.store.lectures()).filter((l) => l.courseId === courseId && l.status === "done" && l.server?.lectureId);
+  async ask(courseId, question, onlyLectureId) {
+    const done = (await this.o.store.lectures()).filter(
+      (l) => l.courseId === courseId && l.status === "done" && l.server?.lectureId && (!onlyLectureId || l.id === onlyLectureId),
+    );
     const use = done.filter((l) => l.options?.allowExternalLlm !== false);
     if (!use.length)
       throw new ApiError(0, done.length ? "이 과목의 강의는 모두 외부 AI를 끄고 올려서 질문할 수 없어요." : "다 만든 노트가 있어야 질문할 수 있어요.");
@@ -360,6 +362,7 @@ class Processor extends EventEmitter {
       answer: r.abstained ? "" : String(r.answer || ""),
       abstained: !!r.abstained,
       skipped: done.length - use.length,
+      cached: !!r.cache?.hit,
       citations: (r.citations || []).map((c) => ({
         ref: c.ref,
         label: c.label,
@@ -368,6 +371,46 @@ class Processor extends EventEmitter {
         startSec: c.startSec ?? null,
         endSec: c.endSec ?? null,
         pageNo: c.pageNo ?? null,
+      })),
+    };
+  }
+
+  /** 노트 화면 챗봇: 지금 노트를 소제목 조각으로 보내 그 안에서만 찾아 답한다 (worker app/note_rag.py) */
+  async askNote(l, question, chunks, lines) {
+    if (!chunks.length) throw new ApiError(0, "노트가 비어 있어서 찾을 곳이 없어요.");
+    const why = await this.o.askNotReady();
+    if (why) throw new ApiError(0, why);
+    const w = this.o.worker();
+    if (!w) throw new ApiError(0, "노트 엔진이 켜지는 중이에요. 준비되면 다시 질문해 주세요.");
+    const r = await fetch(`${w.url}/rag/note_ask`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-token": w.token },
+      body: JSON.stringify({ key: l.id, question, chunks, lines, allowExternalLlm: l.options?.allowExternalLlm !== false }),
+    });
+    if (!r.ok) {
+      const t = await r.text().catch(() => "");
+      let msg = t;
+      try {
+        msg = JSON.parse(t).detail || t;
+      } catch {}
+      throw new ApiError(r.status, r.status === 503 ? "AI가 답을 만들지 못했어요. 잠시 뒤 다시 물어봐 주세요." : String(msg).slice(0, 300));
+    }
+    const a = await r.json();
+    return {
+      answer: a.abstained ? "" : String(a.answer || ""),
+      abstained: !!a.abstained,
+      cached: !!a.cache?.hit,
+      models: Array.isArray(a.models) ? a.models : [],
+      citations: (a.citations || []).map((c) => ({
+        ref: c.ref,
+        label: c.label || "",
+        lectureId: l.id,
+        kind: c.kind || "note",
+        section: c.section || "",
+        head: c.head || "",
+        startSec: c.startSec ?? null,
+        endSec: c.endSec ?? null,
+        pageNo: null,
       })),
     };
   }

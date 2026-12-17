@@ -5,35 +5,7 @@ import { desktop, type Ask, type AskCite, type Asks } from "./bridge";
 import { colorOf, type Course } from "./courses";
 import { Icon } from "./Home";
 import type { Lecture } from "./lectures";
-import { html } from "./noteParts";
-
-/** 답의 [1] 을 누를 수 있는 번호로 바꾼다. 코드 안의 a[1] 같은 글자는 건드리지 않는다 */
-function withRefs(md: string, cites: AskCite[]) {
-  const known = new Set(cites.map((c) => c.ref));
-  const root = document.createElement("div");
-  root.innerHTML = html(md);
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const texts: Text[] = [];
-  while (walk.nextNode()) texts.push(walk.currentNode as Text);
-  for (const t of texts) {
-    if (t.parentElement?.closest("code, pre") || !/\[\d+\]/.test(t.data)) continue;
-    const parts = t.data.split(/\[(\d+)\]/);
-    t.replaceWith(
-      ...parts.map((p, i) => {
-        if (i % 2 === 0) return p;
-        if (!known.has(Number(p))) return `[${p}]`;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "qa__ref";
-        b.dataset.ref = p;
-        b.textContent = p;
-        b.setAttribute("aria-label", `근거 ${p}번 노트 열기`);
-        return b;
-      }),
-    );
-  }
-  return root.innerHTML;
-}
+import { withRefs } from "./noteParts";
 
 function Answer({ a, lectures, onCite }: { a: Ask; lectures: Lecture[]; onCite: (c: AskCite) => void }) {
   // 긴 섹션은 여러 조각으로 나눠 찾기 때문에 같은 시각의 근거가 여러 번 나온다. 아래 목록에서는 하나로 묶는다

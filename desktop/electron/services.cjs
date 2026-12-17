@@ -234,6 +234,11 @@ class Services extends EventEmitter {
     };
   }
 
+  /** 워커 주소와 내부 토큰 (노트 챗봇이 바로 부른다). 준비되지 않았으면 null */
+  workerInfo() {
+    return this.worker.s.state === "ready" ? { url: `http://127.0.0.1:${this.ports.worker}`, token: this.token } : null;
+  }
+
   /** 서버 주소. 준비되지 않았으면 null */
   serverUrl() {
     return this.server.s.state === "ready" ? `http://127.0.0.1:${this.ports.server}` : null;

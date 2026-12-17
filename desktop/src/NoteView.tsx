@@ -1,10 +1,11 @@
 // 다 만든 노트 보기: 왼쪽 목차, 오른쪽 종이(요약 → 시간대별 섹션, 섹션마다 그때 띄운 슬라이드와 그림).
 // 받아쓴 글로 바꿔 볼 수 있고, 마크다운으로 저장한다.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ModelStack } from "./AiBits";
 import { desktop, type AskCite, type HeadTimes, type Note, type NoteMedia, type NoteSection } from "./bridge";
 import { NoteEditor } from "./NoteEdit";
+import { AskDock, ChatSide, SideSwitch, askKey, useNoteAsks } from "./NoteChat";
 import { clock, dropHead, dropSlots, html, mediaKey, mediaLabel, mediaOf, moveMedia, piecesOf } from "./noteParts";
 import type { Course } from "./courses";
 import { duration, type Lecture } from "./lectures";
@@ -158,6 +159,8 @@ function Media({
           title: "끌어서 글 사이로 옮길 수 있어요",
         }
       : {};
+  // 한 자리에 여러 장이면 한 장씩 넘겨 본다 (슬라이드와 내 필기를 같은 자리에 두고 바꿔 보기)
+  if (items.length > 1) return <Gallery items={items} title={title} onZoom={onZoom} drag={drag} />;
   const runs: NoteMedia[][] = [];
   for (const m of items) {
     const last = runs.at(-1);
@@ -201,6 +204,61 @@ function Media({
         ),
       )}
     </>
+  );
+}
+
+/** 한 자리의 여러 그림: 한 장씩 보이고 오른쪽 아래 ‹ › 로 넘긴다 */
+function Gallery({
+  items,
+  title,
+  onZoom,
+  drag,
+}: {
+  items: NoteMedia[];
+  title: string;
+  onZoom: (src: string, alt: string) => void;
+  drag: (m: NoteMedia) => object;
+}) {
+  const [i, setI] = useState(0);
+  const n = items.length;
+  const at = Math.min(i, n - 1);
+  const m = items[at];
+  const label = m.kind === "slide" ? `${m.page}쪽` : mediaLabel(m, title);
+  const go = (by: number) => setI((at + by + n) % n);
+  return (
+    <div
+      className="ngal"
+      role="group"
+      aria-roledescription="넘겨 보기"
+      aria-label={`${title} 그림 ${n}장`}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") (e.preventDefault(), go(-1));
+        if (e.key === "ArrowRight") (e.preventDefault(), go(1));
+      }}
+    >
+      <button
+        type="button"
+        className={m.kind === "slide" ? "nslide" : "nfig"}
+        {...drag(m)}
+        onClick={() => onZoom(m.url, label)}
+        aria-label={`${label} 크게 보기`}
+      >
+        <img src={m.url} alt={label} draggable={false} />
+        <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽 · ${clock(m.startSec)}` : label}</span>
+      </button>
+      <div className="ngal__nav">
+        <button type="button" aria-label="앞 그림" onClick={() => go(-1)}>
+          ‹
+        </button>
+        <span aria-live="polite">
+          {at + 1} / {n}
+        </span>
+        <button type="button" aria-label="다음 그림" onClick={() => go(1)}>
+          ›
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -273,6 +331,7 @@ function TranscriptSide({
   onPick,
   onHide,
   playSec,
+  switcher,
 }: {
   lines: Line[] | null;
   err: string;
@@ -281,6 +340,8 @@ function TranscriptSide({
   onHide: () => void;
   /** 녹음을 듣는 중이면 지금 시각. 그 말을 표시하고 따라간다 */
   playSec: number | null;
+  /** 넓은 화면: 닫기 대신 받아쓴 글 ⇄ 챗봇 스위치 */
+  switcher?: ReactNode;
 }) {
   const [q, setQ] = useState("");
   const list = useRef<HTMLOListElement>(null);
@@ -315,9 +376,11 @@ function TranscriptSide({
     <aside className="nside" aria-label="받아쓴 글" onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)}>
       <header className="nside__head">
         <h2>받아쓴 글</h2>
-        <button type="button" className="icon-btn" aria-label="받아쓴 글 닫기" title="닫기" onClick={onHide}>
-          <Icon name="close" />
-        </button>
+        {switcher ?? (
+          <button type="button" className="icon-btn" aria-label="받아쓴 글 닫기" title="닫기" onClick={onHide}>
+            <Icon name="close" />
+          </button>
+        )}
       </header>
       <p className="nside__hint">시각을 누르면 노트의 그 부분으로 가요.</p>
       {lines && (
@@ -353,11 +416,14 @@ function Player({
   audio,
   total,
   onTime,
+  docked,
 }: {
   id: string;
   audio: React.RefObject<HTMLAudioElement | null>;
   total?: number;
   onTime: (sec: number | null) => void;
+  /** 오른쪽 칸에 붙여 둔 작은 모양 */
+  docked?: boolean;
 }) {
   const [t, setT] = useState(0);
   const [dur, setDur] = useState(total ?? 0);
@@ -392,7 +458,7 @@ function Player({
     return () => window.removeEventListener("keydown", key);
   });
   return (
-    <div className="nplay" role="region" aria-label="녹음 듣기">
+    <div className={`nplay${docked ? " nplay--side" : ""}`} role="region" aria-label="녹음 듣기">
       <audio
         ref={audio}
         src={`dasi-audio://lecture/${encodeURIComponent(id)}`}
@@ -417,11 +483,11 @@ function Player({
           <button type="button" className="nplay__main" onClick={toggle} aria-label={on ? "멈추기" : "재생"} title={on ? "멈추기 (Space)" : "재생 (Space)"}>
             <Icon name={on ? "pause" : "play"} />
           </button>
-          <button type="button" className="nplay__skip" onClick={() => skip(-10)} aria-label="10초 뒤로">
-            −10초
+          <button type="button" className="nplay__skip" onClick={() => skip(-5)} aria-label="5초 뒤로">
+            −5초
           </button>
-          <button type="button" className="nplay__skip" onClick={() => skip(10)} aria-label="10초 앞으로">
-            +10초
+          <button type="button" className="nplay__skip" onClick={() => skip(5)} aria-label="5초 앞으로">
+            +5초
           </button>
           <time className="nplay__t">{clock(t)}</time>
           <input
@@ -628,6 +694,26 @@ export function NoteView({
     return () => io.disconnect();
   });
   const [side, setSide] = useState(() => localStorage.getItem(SIDE_KEY) !== "off");
+  // 넓은 화면이면 오른쪽 칸(받아쓴 글·대화·재생 막대)을 쓴다
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1480px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1480px)");
+    const on = () => setWide(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  // 노트에 질문: 떠 있는 단추 → 질문 막대 → 보내면 오른쪽 칸이 뒤집혀 대화가 된다 (좁은 화면은 떠 있는 대화 상자)
+  const asks = useNoteAsks(lecture.id);
+  const [askOpen, setAskOpen] = useState(false);
+  const [chat, setChat] = useState(false);
+  const [askErr, setAskErr] = useState("");
+  const sendAsk = (q: string) => {
+    setAskErr("");
+    setAskOpen(false);
+    if (wide) setSide(true);
+    setChat(true);
+    void desktop.askNote(lecture.id, q).then((r) => r?.error && setAskErr(r.error));
+  };
   const showSide = (v: boolean) => {
     setSide(v);
     localStorage.setItem(SIDE_KEY, v ? "on" : "off");
@@ -817,7 +903,7 @@ export function NoteView({
   const acts = (
     <>
       <button type="button" className="btn btn--line" onClick={() => (setTab("note"), setEditing(true))} disabled={!note}>
-        고치기
+        편집
       </button>
       <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
         <Icon name="file" /> 마크다운으로 저장
@@ -828,6 +914,28 @@ export function NoteView({
         </button>
       )}
     </>
+  );
+
+  const canAsk = !lecture.sample && !editing && !!note;
+  const playerInSide = wide && side && !lecture.sample && !editing;
+  const player = hasAudio && note && !editing ? (
+    <Player id={lecture.id} audio={audio} total={lecture.audio.seconds} onTime={setPlaySec} docked={playerInSide} />
+  ) : null;
+  const switcher = canAsk && playerInSide ? <SideSwitch chat={chat} onChange={setChat} /> : undefined;
+  const chatSide = (
+    <ChatSide
+      switcher={wide ? switcher : undefined}
+      asks={asks}
+      err={askErr}
+      onSend={sendAsk}
+      onBack={() => setChat(false)}
+      onClear={() => void desktop.clearAsks(askKey(lecture.id))}
+      onCite={(c) => {
+        if (c.startSec == null) return;
+        goTime(c.startSec);
+        if (hasAudio) play(c.startSec);
+      }}
+    />
   );
 
   return (
@@ -995,7 +1103,7 @@ export function NoteView({
           </nav>
           {editing ? (
             <div className="nedit-wrap" ref={paper}>
-              <NoteEditor note={note} onDirty={onDirty} onSave={saveEdit} onCancel={() => leave("고친 내용을 버릴까요?") && setEditing(false)} />
+              <NoteEditor note={note} lectureId={lecture.id} onDirty={onDirty} onSave={saveEdit} onCancel={() => leave("고친 내용을 버릴까요?") && setEditing(false)} />
             </div>
           ) : (
           <div className="npaper" ref={paper} onClick={onPaperClick}>
@@ -1054,6 +1162,9 @@ export function NoteView({
                 )}
               </section>
             ))}
+            {canAsk && tab === "note" && (
+              <AskDock open={askOpen} busy={!!asks.pending} onOpen={() => setAskOpen(true)} onClose={() => setAskOpen(false)} onSend={sendAsk} />
+            )}
             {dropLine &&
               createPortal(
                 <div className="ndrop" style={{ top: dropLine.y, left: dropLine.x, width: dropLine.w }} aria-hidden="true" />,
@@ -1064,6 +1175,9 @@ export function NoteView({
           {!lecture.sample && !editing && side && (
             <div className="nside-col">
               <div className="nside-col__acts">{acts}</div>
+              <div className={`nside-stack${chat ? " is-chat" : ""}`}>
+              <div className={`nflip${chat ? " is-flipped" : ""}`}>
+                <div className="nflip__face nflip__front" inert={chat || undefined}>
             <TranscriptSide
               lines={script.lines}
               err={script.err}
@@ -1080,12 +1194,21 @@ export function NoteView({
               }}
               playSec={playSec}
               onHide={() => showSide(false)}
+              switcher={switcher}
             />
+                </div>
+                <div className="nflip__face nflip__back" inert={!chat || undefined}>
+                  {wide && chatSide}
+                </div>
+              </div>
+              {playerInSide && player}
+              </div>
             </div>
           )}
         </div>
       )}
-      {hasAudio && note && !editing && <Player id={lecture.id} audio={audio} total={lecture.audio.seconds} onTime={setPlaySec} />}
+      {!playerInSide && player}
+      {canAsk && chat && !(wide && side) && <div className="nchat-pop">{chatSide}</div>}
       {zoom && <Zoom src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}
       {pickHead && note && (() => {
         const s = note.sections.find((x) => x.ord === pickHead.ord);
