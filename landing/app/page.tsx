@@ -1,6 +1,9 @@
 import Features from "@/components/Features";
 import Flow from "@/components/Flow";
 import Gateway from "@/components/Gateway";
+import Pipeline from "@/components/Pipeline";
+import ScrollFx from "@/components/ScrollFx";
+import SecBg from "@/components/SecBg";
 import Shot from "@/components/Shot";
 import Transcribe from "@/components/Transcribe";
 import { site } from "@/lib/site";
@@ -36,7 +39,7 @@ const faq = [
   },
   {
     q: "그래픽카드가 없으면 못 쓰나요?",
-    a: "CPU로도 받아쓸 수 있고, 외부 받아쓰기(Groq)를 고를 수도 있어요. 처음 실행할 때 짧은 샘플로 시간을 재 보고 어느 쪽이 나은지 알려 줘요.",
+    a: "CPU로도 받아쓸 수 있어요. 그래픽카드보다 시간이 더 걸리니, 긴 강의는 자기 전에 걸어 두면 편해요.",
   },
   {
     q: "학교가 Canvas 토큰 발급을 막아 두었어요",
@@ -55,6 +58,7 @@ const faq = [
 export default function Page() {
   return (
     <>
+      <ScrollFx />
       <header className="top">
         <div className="wrap top__in">
           <a className="mark" href="#main" aria-label={`${site.name} 처음으로`}>
@@ -78,6 +82,7 @@ export default function Page() {
 
       <main id="main">
         <section className="hero hero--shot" data-enter>
+          <SecBg kind="silk" />
           <div className="wrap hero__in">
             <div className="hero__text">
               <p className="hero__series">
@@ -107,18 +112,17 @@ export default function Page() {
         </section>
 
         <section id="features" className="sec sec--features">
+          <SecBg kind="aurora" />
           <div className="wrap sec__in sec__in--stack">
             <div className="sec__head">
               <h2>실제 앱 화면으로 보는 기능</h2>
-              <p>
-                아래 화면은 모두 다시노트에서 그대로 녹화하고 캡처했어요. 탭을 눌러 기능별로 바꿔 볼 수 있어요.
-              </p>
             </div>
             <Features />
           </div>
         </section>
 
         <section id="flow" className="sec sec--flow">
+          <SecBg kind="sweep" />
           <div className="wrap sec__in sec__in--stack">
             <div className="sec__head">
               <h2>수업 자료부터 질문까지 한 앱에서 이어지는 흐름</h2>
@@ -133,6 +137,7 @@ export default function Page() {
         </section>
 
         <section id="stt" className="sec sec--stt">
+          <SecBg kind="eq" />
           <div className="wrap sec__in sec__split sec__split--flip">
             <div className="sec__head">
               <h2>무료로 하는 녹음 받아쓰기</h2>
@@ -141,39 +146,36 @@ export default function Page() {
                 않고, 하루에 쓸 수 있는 양도 정해져 있지 않아요. 녹음 파일도 PC 밖으로 나가지 않아요.
               </p>
               <p>
-                받아쓴 글에는 말한 시각이 줄마다 붙어서, 노트의 시간대 정리도 여기서 나와요. PC로 돌리기 버거우면
-                Groq의 무료 사용량으로 받아쓸 수도 있어요.
+                받아쓴 글에는 말한 시각이 줄마다 붙어서, 노트의 시간대 정리도 여기서 나와요.
               </p>
             </div>
             <Transcribe />
           </div>
         </section>
 
-        <section id="pc" className="sec sec--pc">
-          <div className="wrap sec__in sec__split">
+        <section id="pipeline" className="sec sec--pc">
+          <SecBg kind="rings" />
+          <div className="wrap sec__in sec__in--stack">
             <div className="sec__head">
-              <h2>내 PC에 맞는 받아쓰기 방식</h2>
+              <h2>받아쓴 글이 시간대별 노트가 되기까지</h2>
               <p>
-                처음 실행할 때 컴퓨터 사양을 확인하고 짧은 샘플을 받아써 봐요. 걸리는 시간을 보고 이 PC에서 할지,
-                외부 서비스에 맡길지 고르면 돼요. 나중에 회차마다 바꿀 수도 있어요.
+                AI가 받아쓴 글을 읽고 주제가 바뀌는 곳마다 구간을 나눠요. 구간마다 받아쓰기와 강의 PDF를 함께 보고
+                정리한 다음, 그때 띄워 둔 슬라이드를 찾아 붙이고 맨 위에 전체 요약을 달아요.
               </p>
             </div>
-            <Shot
-              title="다시노트 · 첫 실행 설정 · 받아쓰기 방식"
-              m={{ kind: "image", src: "setup-stt.webp", w: 1180, h: 780 }}
-              color="var(--sun)"
-            />
+            <Pipeline />
           </div>
         </section>
 
         <section id="free" className="sec sec--free">
-          <div className="wrap sec__in sec__split sec__split--flip">
+          <SecBg kind="tide" />
+          <div className="wrap sec__in sec__in--stack">
             <div className="sec__head">
               <h2>무료 AI로 하는 정리</h2>
               <p>
-                정리는 Gemini, Groq, OpenRouter 같은 곳의 무료 사용량으로 해요. 앱에 들어 있는 freellmapi가 이들을
-                하나로 묶어서, 한 곳이 하루 사용량을 다 쓰면 다음 곳으로 넘겨요. 키는 처음 설정할 때 한 번만 넣으면
-                돼요.
+                시간대를 나누는 일은 빠른 모델이 금방 끝내고, 구간마다 내용을 정리하고 전체를 요약하는 일은 똑똑한
+                모델이 꼼꼼하게 해요. 앱에 들어 있는 freellmapi가 여러 곳의 무료 사용량을 하나로 묶어 두어서, 한
+                곳의 사용량이 떨어지면 다음 곳으로 넘겨요. 키는 처음 설정할 때 한 번만 넣으면 돼요.
               </p>
             </div>
             <Gateway />
@@ -181,9 +183,10 @@ export default function Page() {
         </section>
 
         <section id="connect" className="sec sec--connect">
+          <SecBg kind="ribbon" />
           <div className="wrap sec__in sec__in--stack">
             <div className="sec__head">
-              <h2>LMS에서 강의자료 가져오기, 노션과 velog로 내보내기</h2>
+              <h2>LMS에서 강의자료 가져오고 노션·velog로 내보내기</h2>
               <p>
                 학교 LMS(Canvas) 토큰을 한 번 넣어 두면 주차학습·공지·게시판에 올라온 PDF와 PPT를 골라 바로 붙일 수
                 있어요. 다 만든 노트는 노션 페이지, velog 글, 마크다운 파일로 내보내요.
@@ -237,6 +240,7 @@ export default function Page() {
         </section>
 
         <section id="install" className="sec sec--install">
+          <SecBg kind="grid" />
           <div className="wrap sec__in sec__split">
             <div className="sec__head">
               <h2>설치 순서와 권장 사양</h2>
@@ -295,6 +299,7 @@ export default function Page() {
         </section>
 
         <section id="faq" className="sec sec--faq">
+          <SecBg kind="bubbles" />
           <div className="wrap sec__in sec__split">
             <div className="sec__head">
               <h2>자주 묻는 질문</h2>
@@ -322,6 +327,7 @@ export default function Page() {
         </section>
 
         <section className="close">
+          <SecBg kind="glow" />
           <div className="wrap close__in">
             <p className="close__word" aria-hidden="true">
               {site.wordmark}
@@ -347,7 +353,7 @@ export default function Page() {
           </span>
           <span className="foot__oss">
             사용한 오픈소스: Whisper·faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), freellmapi
-            (MIT), Pretendard (OFL)
+            (MIT), Pretendard (OFL) · AI 로고: LobeHub Icons (MIT), freellmapi (MIT). 각 로고는 해당 회사의 상표예요.
           </span>
         </div>
       </footer>

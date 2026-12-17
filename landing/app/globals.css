@@ -1878,3 +1878,936 @@ button {
     margin-left: 0;
   }
 }
+
+/* ==========================================================
+   흰 바탕 (2026-12-18). 위의 어두운 바탕 값을 여기서 덮는다.
+   앱 화면 틀(.shot)은 실제 앱이 어두워서 그대로 어둡게 둔다.
+   ========================================================== */
+:root {
+  --ink: #101828;
+  --ink-2: #475467;
+  --ink-3: #667085;
+  --line: #e4e7ec;
+  --edge: #101828;
+  --paper: #ffffff;
+  --paper-2: #f5f7fa;
+  --surface: #ffffff;
+  --violet-2: #7c3aed;
+}
+html {
+  color-scheme: light;
+}
+body::before {
+  background:
+    radial-gradient(28% 32% at 22% 28%, rgba(109, 40, 217, 0.09), transparent 70%),
+    radial-gradient(24% 28% at 78% 22%, rgba(229, 25, 94, 0.05), transparent 70%),
+    radial-gradient(30% 30% at 70% 78%, rgba(79, 125, 255, 0.06), transparent 70%);
+}
+body::after {
+  background: radial-gradient(rgba(16, 24, 40, 0.08) 1px, transparent 1.4px) 0 0 / 28px 28px;
+}
+.top {
+  background: rgba(255, 255, 255, 0.78);
+  border-bottom-color: rgba(16, 24, 40, 0.08);
+  color: var(--ink);
+}
+.mark__ko {
+  border-left-color: rgba(16, 24, 40, 0.3);
+}
+.top__nav a:hover,
+.top__gh:hover {
+  background: rgba(16, 24, 40, 0.06);
+}
+.top .btn--main {
+  background: var(--violet);
+  color: #fff;
+  box-shadow: 0 4px 0 var(--rasp);
+}
+.top .btn--main:hover {
+  box-shadow: 0 6px 0 var(--rasp);
+}
+.btn--line {
+  border-color: var(--ink);
+  background: #fff;
+  color: var(--ink);
+}
+.btn--line:hover {
+  background: var(--paper-2);
+}
+.feat__tab {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+.feat__tab:hover {
+  border-color: var(--ink-3);
+}
+.feat__tab[aria-selected="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.feat__no {
+  background: rgba(16, 24, 40, 0.06);
+}
+.shot {
+  border-color: #101828;
+}
+.flow__frame {
+  fill: rgba(16, 24, 40, 0.02);
+}
+.foot {
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+.foot a {
+  color: var(--ink);
+}
+.foot__oss {
+  color: var(--ink-3);
+}
+/* .close p 의 글자색이 그라데이션 글자를 덮지 않게 */
+.close .close__word {
+  color: transparent;
+  margin: 0;
+}
+
+
+/* ==========================================================
+   섹션마다 다른 배경 (components/SecBg.tsx)
+   화면에 고정하지 않고 섹션 안에 붙여서 글과 같이 스크롤된다.
+   위아래 끝을 투명하게 흐려 앞뒤 섹션과 이어지게 한다.
+   ========================================================== */
+body::before,
+body::after {
+  display: none;
+}
+.hero,
+.sec,
+.close {
+  position: relative;
+  isolation: isolate;
+  border-top-color: transparent;
+}
+.sbg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
+}
+.sbg > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sbg i {
+  position: absolute;
+  display: block;
+}
+@keyframes sbg-flow {
+  to {
+    transform: translateX(-1440px);
+  }
+}
+
+/* 1. 첫 화면: 비단 같은 가는 선 물결 */
+.sbg--hero,
+.sbg--silk {
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+.sbg__silk {
+  fill: none;
+  stroke: #8b5cf6;
+  stroke-width: 1.3;
+  opacity: 0.28;
+  animation: sbg-flow 40s linear infinite;
+}
+.sbg__silk:nth-child(3n) {
+  stroke: #e5195e;
+  opacity: 0.16;
+}
+
+/* 2. 기능: 떠다니는 오로라 덩어리 */
+.sbg__blob {
+  width: 46vw;
+  height: 46vw;
+  max-width: 720px;
+  max-height: 720px;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.32;
+  animation: sbg-drift 22s ease-in-out infinite alternate;
+}
+.sbg__blob--0 {
+  left: -8%;
+  top: 10%;
+  background: #c4b5fd;
+}
+.sbg__blob--1 {
+  right: -6%;
+  top: 30%;
+  background: #f5c2e0;
+  animation-duration: 28s;
+  animation-delay: -6s;
+}
+.sbg__blob--2 {
+  left: 35%;
+  bottom: -10%;
+  background: #bfdbfe;
+  animation-duration: 34s;
+  animation-delay: -12s;
+}
+@keyframes sbg-drift {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(8%, -6%) scale(1.12);
+  }
+  100% {
+    transform: translate(-6%, 8%) scale(0.92);
+  }
+}
+
+/* 3. 흐름: 점 격자 위를 지나가는 빛줄기 */
+.sbg--sweep {
+  background: radial-gradient(rgba(109, 40, 217, 0.13) 1.2px, transparent 1.6px) 0 0 / 26px 26px;
+}
+.sbg__beam {
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(167, 139, 250, 0.22), rgba(229, 25, 94, 0.1), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  animation: sbg-beam 11s ease-in-out infinite;
+}
+@keyframes sbg-beam {
+  to {
+    transform: translateX(320%) skewX(-18deg);
+  }
+}
+
+/* 4. 받아쓰기: 소리 막대(이퀄라이저) */
+.sbg__eq {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14%;
+  height: 26%;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6%;
+  padding: 0 1%;
+  opacity: 0.11;
+}
+.sbg__eq i {
+  position: static;
+  flex: 1;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(to top, #6d28d9, #a78bfa 60%, #e5195e);
+  transform-origin: bottom;
+  animation: sbg-eq ease-in-out infinite alternate;
+}
+@keyframes sbg-eq {
+  from {
+    transform: scaleY(0.08);
+  }
+  to {
+    transform: scaleY(0.9);
+  }
+}
+
+/* 5. PC 사양: 호수에 돌을 떨어뜨린 듯 여러 곳에서 물결이 퍼진다.
+   물 위를 비스듬히 보는 느낌이 나게 동그라미를 납작한 타원으로 */
+.sbg__drop {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform: scaleY(0.42);
+}
+.sbg__ripple,
+.sbg__splash {
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+}
+.sbg__ripple {
+  width: calc(var(--s) * 560px);
+  height: calc(var(--s) * 560px);
+  margin: calc(var(--s) * -280px) 0 0 calc(var(--s) * -280px);
+  border: 4px solid rgba(124, 58, 237, 0.62);
+  box-shadow:
+    0 0 0 10px rgba(167, 139, 250, 0.16),
+    0 0 0 22px rgba(167, 139, 250, 0.07),
+    inset 0 0 0 8px rgba(255, 255, 255, 0.7);
+  opacity: 0;
+  animation: sbg-ripple 7.2s cubic-bezier(0.15, 0.6, 0.3, 1) infinite;
+}
+.sbg__splash {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.55), transparent 70%);
+  opacity: 0;
+  animation: sbg-splash 7.2s ease-out infinite;
+}
+@keyframes sbg-ripple {
+  0% {
+    transform: scale(0.02);
+    opacity: 0;
+  }
+  4% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+  70%,
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+@keyframes sbg-splash {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  3% {
+    transform: scale(1.4);
+    opacity: 1;
+  }
+  14%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+/* 6. 무료 AI: 아래에서 밀려오는 물결 */
+.sbg__tide {
+  animation: sbg-flow linear infinite;
+}
+.sbg__tide--1 {
+  fill: #a78bfa;
+  opacity: 0.16;
+  animation-duration: 36s;
+}
+.sbg__tide--2 {
+  fill: #f0abfc;
+  opacity: 0.14;
+  animation-duration: 26s;
+  animation-direction: reverse;
+}
+.sbg__tide--3 {
+  fill: #7c3aed;
+  opacity: 0.1;
+  animation-duration: 48s;
+}
+
+/* 7. LMS·내보내기: 비스듬히 흐르는 띠 */
+.sbg__ribbon {
+  left: -30%;
+  right: -30%;
+  height: 34%;
+  top: 22%;
+  transform: rotate(-8deg);
+  background: linear-gradient(90deg, rgba(167, 139, 250, 0), rgba(167, 139, 250, 0.3), rgba(247, 147, 30, 0.16), rgba(31, 91, 216, 0.18), rgba(167, 139, 250, 0)) 0 0 / 50% 100%;
+  filter: blur(18px);
+  animation: sbg-ribbon 18s linear infinite;
+}
+.sbg__ribbon--1 {
+  top: 52%;
+  height: 22%;
+  transform: rotate(-8deg);
+  opacity: 0.7;
+  animation-duration: 26s;
+  animation-direction: reverse;
+}
+@keyframes sbg-ribbon {
+  to {
+    background-position: 100% 0;
+  }
+}
+
+/* 8. 설치: 모눈 위를 쓸고 가는 반짝임 */
+.sbg--grid {
+  background:
+    linear-gradient(rgba(109, 40, 217, 0.08) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, rgba(109, 40, 217, 0.08) 1px, transparent 1px) 0 0 / 56px 56px;
+}
+.sbg__shine {
+  inset: 0;
+  background:
+    linear-gradient(rgba(124, 58, 237, 0.5) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, rgba(124, 58, 237, 0.5) 1px, transparent 1px) 0 0 / 56px 56px;
+  -webkit-mask-image: radial-gradient(closest-side, #000, transparent);
+  mask-image: radial-gradient(closest-side, #000, transparent);
+  -webkit-mask-size: 520px 520px;
+  mask-size: 520px 520px;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: sbg-shine 16s ease-in-out infinite alternate;
+}
+@keyframes sbg-shine {
+  0% {
+    -webkit-mask-position: -10% 20%;
+    mask-position: -10% 20%;
+  }
+  50% {
+    -webkit-mask-position: 60% 90%;
+    mask-position: 60% 90%;
+  }
+  100% {
+    -webkit-mask-position: 110% 10%;
+    mask-position: 110% 10%;
+  }
+}
+
+/* 9. 자주 묻는 질문: 천천히 떠오르는 방울 */
+.sbg__bubble {
+  bottom: -60px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.9), rgba(167, 139, 250, 0.35) 60%, rgba(124, 58, 237, 0.2));
+  border: 1px solid rgba(124, 58, 237, 0.18);
+  animation: sbg-rise linear infinite;
+}
+@keyframes sbg-rise {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-110vh);
+    opacity: 0;
+  }
+}
+
+/* 10. 마지막 화면: 천천히 도는 무지갯빛 후광 */
+.sbg__halo {
+  left: 50%;
+  top: 46%;
+  width: min(900px, 110vw);
+  aspect-ratio: 1;
+  margin-left: calc(min(900px, 110vw) / -2);
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #c4b5fd, #fbcfe8, #fde68a, #bfdbfe, #c4b5fd);
+  filter: blur(80px);
+  opacity: 0.45;
+  animation: sbg-spin 30s linear infinite;
+}
+@keyframes sbg-spin {
+  to {
+    transform: translateY(-50%) rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sbg *,
+  .sbg i {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================
+   스크롤 등장 효과 (components/ScrollFx.tsx)
+   스크립트가 html 에 fx-on 을 붙인 뒤에만 숨긴다.
+   ========================================================== */
+.fx-progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  z-index: 100;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, #7c3aed, #e5195e, #f7931e);
+  pointer-events: none;
+}
+.fx-on [data-fx] {
+  transition:
+    opacity 0.9s var(--ease),
+    transform 0.9s var(--ease),
+    filter 0.9s var(--ease),
+    clip-path 1.1s var(--ease);
+  transition-delay: var(--fx-d, 0ms);
+}
+.fx-on [data-fx="up"]:not(.is-in) {
+  opacity: 0;
+  transform: translateY(28px);
+  filter: blur(6px);
+}
+.fx-on [data-fx="zoom"]:not(.is-in) {
+  opacity: 0;
+  transform: translateY(48px) scale(0.94);
+}
+.fx-on [data-fx="side"]:not(.is-in) {
+  opacity: 0;
+  transform: translateX(56px) scale(0.97);
+}
+.fx-on [data-fx="side"][data-side="l"]:not(.is-in) {
+  transform: translateX(-56px) scale(0.97);
+}
+/* 마지막 화면의 큰 글자: 아래에서 위로 걷히듯 드러난다 */
+.fx-on [data-fx="word"] {
+  transition-duration: 1.3s;
+}
+.fx-on [data-fx="word"]:not(.is-in) {
+  opacity: 0;
+  transform: translateY(30%) scale(0.96);
+  clip-path: inset(100% 0 0 0);
+}
+.fx-on [data-fx="word"].is-in {
+  clip-path: inset(-20% -5% -20% -5%);
+}
+
+/* 첫 화면 앱 화면: 처음엔 뒤로 살짝 기울어 있다가 스크롤하면 똑바로 */
+.fx-on .hero .shot {
+  --fx-t: 0;
+  transform: perspective(1600px) rotateX(calc((1 - var(--fx-t)) * 14deg)) scale(calc(0.93 + var(--fx-t) * 0.07));
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+.hero .shot {
+  animation: fx-hero-shot 1.1s var(--ease) 0.25s both;
+}
+@keyframes fx-hero-shot {
+  from {
+    opacity: 0;
+    translate: 0 60px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero .shot {
+    animation: none;
+  }
+}
+
+/* ==========================================================
+   섹션 바탕을 흰색 → 아주 연한 보라색 차례로.
+   보라 섹션은 위아래 끝을 흰색으로 풀어 경계선 없이 이어진다.
+   ========================================================== */
+:root {
+  --lav: #efe8ff;
+}
+.hero,
+.sec--flow,
+.sec--pc,
+.sec--connect,
+.sec--faq {
+  background-color: #fff;
+}
+.sec--features,
+.sec--stt,
+.sec--free,
+.sec--install,
+.close {
+  background: linear-gradient(to bottom, #fff, var(--lav) 14%, var(--lav) 86%, #fff);
+}
+.foot {
+  background: var(--lav);
+}
+
+/* 좁은 화면에서 글 아래로 내려간 받아쓰기 그림을 글 가까이 */
+@media (max-width: 1024px) {
+  .sec--stt .sec__split {
+    row-gap: 16px;
+  }
+}
+
+/* 받아쓰기 섹션: 소리 막대가 글·그림에 닿지 않게 섹션 아래에 따로 자리를 두고 그 안에서만 움직인다 */
+.sec--stt .sec__in {
+  padding-bottom: 200px;
+}
+.sec--stt .sbg__eq {
+  bottom: 28px;
+  height: 160px;
+}
+@media (max-width: 720px) {
+  .sec--stt .sec__in {
+    padding-bottom: 150px;
+  }
+  .sec--stt .sbg__eq {
+    bottom: 20px;
+    height: 110px;
+  }
+}
+
+/* ==========================================================
+   받아쓴 글 → 시간대별 노트 (components/Pipeline.tsx)
+   ========================================================== */
+.pipe__scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.pipe svg {
+  min-width: 980px;
+}
+.pipe__hint {
+  display: none;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: center;
+}
+.pipe__ground {
+  fill: #fff;
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+.pipe__stage {
+  text-anchor: middle;
+  font-size: 17px;
+  font-weight: 800;
+  fill: var(--ink-2);
+}
+.pipe__wire {
+  fill: none;
+  stroke: #98a2b3;
+  stroke-width: 2;
+}
+.pipe__dot {
+  stroke: #fff;
+  stroke-width: 2;
+}
+.pipe__box {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  font-family: inherit;
+  color: var(--ink);
+}
+.pipe__card {
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--edge);
+  border-radius: 12px;
+  background: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.pipe__time {
+  color: var(--violet-2);
+  font-size: 15px;
+  font-weight: 800;
+}
+.pipe__llm,
+.pipe__ai {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 14px;
+  background: #6d28d9;
+  color: #fff;
+  text-align: center;
+  font-size: 14.5px;
+  line-height: 1.4;
+  box-shadow: 0 4px 0 #4c1d95;
+}
+.pipe__llm strong,
+.pipe__ai strong {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.pipe__llm em,
+.pipe__ai em {
+  font-style: normal;
+  font-size: 15.5px;
+  font-weight: 700;
+  opacity: 0.92;
+}
+.pipe__llm span,
+.pipe__ai span {
+  opacity: 0.85;
+}
+.pipe__ai {
+  background: var(--sun);
+  color: var(--dark, #101828);
+  box-shadow: 0 4px 0 #c99500;
+}
+.pipe__ai strong {
+  font-size: 18px;
+}
+.pipe__group {
+  fill: #f5f1ff;
+  stroke: #a78bfa;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 6;
+}
+.pipe__head {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+.pipe__chip {
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--edge);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pipe__note {
+  gap: 8px;
+  padding: 16px;
+  border: 2px solid #a78bfa;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 0 #ddd6fe;
+}
+.pipe__note strong {
+  font-size: 17px;
+  line-height: 1.3;
+}
+.pipe__note ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.pipe__note li::before {
+  content: "· ";
+  font-weight: 800;
+  color: var(--violet-2);
+}
+.pipe__plus-bg {
+  fill: #6d28d9;
+  stroke: #fff;
+  stroke-width: 3;
+}
+.pipe__plus {
+  text-anchor: middle;
+  font-size: 20px;
+  font-weight: 800;
+  fill: #fff;
+}
+.pipe__final {
+  fill: #fff;
+  stroke: #7c3aed;
+  stroke-width: 2.5;
+}
+.pipe__sum {
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.pipe__sum b {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--violet-2);
+}
+.pipe__ftime {
+  font-size: 15px;
+  font-weight: 800;
+  fill: var(--violet-2);
+}
+.pipe__fnote {
+  font-size: 15px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+.pipe__slide-bg {
+  fill: #f8fafc;
+  stroke: #d0d5dd;
+}
+.pipe__slide-head {
+  fill: #1f3a68;
+}
+.pipe__slide-title {
+  font-size: 12px;
+  font-weight: 700;
+  fill: #fff;
+}
+.pipe__slide-row {
+  font-size: 12px;
+  fill: #344054;
+}
+.pipe__slide-dot {
+  fill: #344054;
+}
+.pipe__legend {
+  font-size: 14px;
+  font-weight: 700;
+  fill: var(--ink-2);
+}
+.pipe__legend--end {
+  text-anchor: end;
+  font-weight: 500;
+  fill: var(--ink-3);
+}
+@media (max-width: 1000px) {
+  .pipe__hint {
+    display: block;
+  }
+}
+/* 넓은 그림이 섹션 폭을 밀어내지 않게: 그림 상자 안에서만 옆으로 밀린다 */
+.pipe,
+.pipe__scroll {
+  min-width: 0;
+  max-width: 100%;
+}
+/* 옆에서 들어오기 전(오른쪽으로 밀려 있는) 요소 때문에 휴대폰에서 페이지가 옆으로 밀리지 않게 */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* ==========================================================
+   섹션 제목 균형 (넓은 화면)
+   - 한국어는 낱말 중간에서 끊지 않는다.
+   - 제목 + 설명이 나란히 놓이는 섹션은 제목을 두 줄로 맞추고,
+     설명의 마지막 줄을 제목의 마지막 줄 높이에 맞춘다.
+   ========================================================== */
+.sec__head h2,
+.sec__head p,
+.close h2 {
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.sec__head p {
+  text-wrap: pretty;
+}
+.sec__in--stack .sec__head {
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  align-items: end;
+}
+.sec__in--stack .sec__head h2 {
+  max-width: none;
+}
+.sec__in--stack .sec__head p {
+  max-width: 520px;
+  justify-self: end;
+  /* 제목 마지막 줄의 글자 바닥과 설명 마지막 줄 바닥을 맞춘다 */
+  padding-bottom: 0.3em;
+}
+/* 좁은 화면에서는 제목이 알아서 줄바꿈하게 */
+@media (max-width: 1024px) {
+  .sec__head h2 br {
+    display: none;
+  }
+  .sec__in--stack .sec__head {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .sec__in--stack .sec__head p {
+    justify-self: start;
+    padding-bottom: 0;
+  }
+}
+
+/* 그림이 아래에 넓게 깔리는 섹션: 제목 바로 아래에 설명을 둔다 (나란히 두면 설명이 떠 보여서) */
+.sec__in--stack .sec__head {
+  display: block;
+}
+.sec__in--stack .sec__head p {
+  margin-top: 16px;
+  max-width: 640px;
+  padding-bottom: 0;
+  justify-self: auto;
+}
+
+/* ==========================================================
+   무료 AI 섹션: 흐름 그림 + 묶어 둔 서비스·모델 칩 (components/Gateway.tsx)
+   ========================================================== */
+.aiway {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: center;
+}
+.aiway__name {
+  text-anchor: start !important;
+  font-size: 15.5px !important;
+}
+.aiway__state {
+  text-anchor: start !important;
+}
+.aiway__lists {
+  display: grid;
+  gap: 18px;
+}
+.aiway__box {
+  padding: 18px 20px 20px;
+  border: 1.5px solid var(--edge);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 6px 6px 0 var(--violet-2, #7c3aed);
+}
+.aiway__box + .aiway__box {
+  box-shadow: 6px 6px 0 var(--lime);
+}
+.aiway__box h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.aichips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.aichips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-2);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  transition:
+    transform 0.2s var(--ease),
+    border-color 0.2s;
+}
+.aichips li:hover {
+  transform: translateY(-2px);
+  border-color: var(--violet-2);
+}
+.aichips img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  border-radius: 5px;
+}
+@media (max-width: 1024px) {
+  .aiway {
+    grid-template-columns: 1fr;
+  }
+}

@@ -29,10 +29,9 @@ export default function Transcribe() {
 
   return (
     <div className="gate stt">
-      <svg viewBox="0 0 640 340" role="img" aria-label="강의 녹음이 내 PC의 Whisper를 거쳐 시각이 붙은 글로 바뀌는 흐름">
+      <svg viewBox="0 12 640 272" role="img" aria-label="강의 녹음이 내 PC의 Whisper를 거쳐 시각이 붙은 글로 바뀌는 흐름">
         <path className="gate__line" d="M150 140 H240" />
         <path className="gate__line" d="M360 140 H400" />
-        <path className="gate__line is-off" d="M300 180 V250" />
         {chunkColors.map((c, i) => (
           <rect key={c} className="stt__chunk" width="16" height="10" rx="2" x="-8" y="-5" style={{ fill: c }}>
             <animateMotion dur="3.9s" begin={`${i * 1.3 - 3.9}s`} repeatCount="indefinite" path="M150 140 H240" />
@@ -56,13 +55,6 @@ export default function Transcribe() {
           <text x="300" y="136">Whisper</text>
           <text x="300" y="156" className="gate__sub">
             내 PC에서 실행
-          </text>
-        </g>
-        <g className="gate__node is-off">
-          <rect x="230" y="250" width="140" height="52" rx="10" />
-          <text x="300" y="273">Groq 무료 사용량</text>
-          <text x="300" y="291" className="gate__sub">
-            PC가 버거울 때
           </text>
         </g>
 
