@@ -695,9 +695,9 @@ export function NoteView({
   });
   const [side, setSide] = useState(() => localStorage.getItem(SIDE_KEY) !== "off");
   // 넓은 화면이면 오른쪽 칸(받아쓴 글·대화·재생 막대)을 쓴다
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1480px)").matches);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1480px)");
+    const mq = window.matchMedia("(min-width: 1200px)");
     const on = () => setWide(mq.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
