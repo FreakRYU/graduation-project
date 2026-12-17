@@ -1101,7 +1101,7 @@ app.whenReady().then(async () => {
   });
 });
 // ---------- 자동 업데이트 ----------
-// 설치본만: GitHub Releases(FreakRYU/dasi)에 새 버전이 올라오면 뒤에서 받아 두고(NSIS 차등 업데이트),
+// 설치본만: 켜자마자, 그 뒤로는 3시간마다 GitHub Releases(FreakRYU/dasi)를 확인해 새 버전이 있으면 뒤에서 받아 두고(NSIS 차등 업데이트),
 // 사용자가 "다시 시작해서 업데이트"를 누르거나 다음에 앱을 끌 때 조용히 설치한다.
 let updater = null;
 let updateState = { state: "idle" };
@@ -1131,7 +1131,7 @@ function startUpdater() {
     if (updateState.state !== "ready") setUpdate({ state: "error", version: updateState.version, error: String(e?.message || e).slice(0, 200) });
   });
   const check = () => updater.checkForUpdates().catch(() => {});
-  setTimeout(check, 20_000);
+  check(); // 켜자마자 새 버전이 있는지 본다
   setInterval(check, 3 * 3600_000);
 }
 ipcMain.handle("update:get", () => ({ ...updateState, current: app.getVersion(), packaged: app.isPackaged }));
