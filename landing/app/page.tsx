@@ -1,10 +1,17 @@
+import Features from "@/components/Features";
 import Flow from "@/components/Flow";
 import Gateway from "@/components/Gateway";
-import HeroWave from "@/components/HeroWave";
-import NoteDemo from "@/components/NoteDemo";
-import SetupDemo from "@/components/SetupDemo";
+import Shot from "@/components/Shot";
 import Transcribe from "@/components/Transcribe";
 import { site } from "@/lib/site";
+
+function GitHubIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  );
+}
 
 function Download({ className = "" }: { className?: string }) {
   if (!site.download) return <span className={`btn btn--main btn--soon ${className}`}>Windows용 곧 공개</span>;
@@ -55,37 +62,59 @@ export default function Page() {
             <span className="mark__ko">{site.name}</span>
           </a>
           <nav className="top__nav" aria-label="페이지 안내">
+            <a href="#features">기능</a>
             <a href="#flow">흐름</a>
-            <a href="#note">노트</a>
-            <a href="#ask">질문</a>
             <a href="#stt">받아쓰기</a>
-            <a href="#pc">PC 사양</a>
             <a href="#install">설치</a>
+            <a href="#faq">질문</a>
           </nav>
+          <a className="top__gh" href={site.code} aria-label="GitHub에서 소스 코드 보기">
+            <GitHubIcon />
+            <span>코드</span>
+          </a>
           <Download className="btn--small" />
         </div>
       </header>
 
       <main id="main">
-        <section className="hero" data-enter>
+        <section className="hero hero--shot" data-enter>
           <div className="wrap hero__in">
             <div className="hero__text">
               <p className="hero__series">
                 강의 노트 데스크톱 앱 <span>Windows · v{site.version}</span>
               </p>
               <h1>강의 녹음을 시간대별 노트로 만드는 Windows 앱</h1>
+            </div>
+            <div className="hero__side">
               <p className="hero__lede">
                 녹음 파일과 강의 PDF를 넣으면 수업 주제가 바뀌는 지점마다 나눠서 정리해 줘요. 나눈 부분마다 몇 분에 나온
                 얘기인지, 그때 어떤 슬라이드를 보고 있었는지가 함께 붙어요.
               </p>
               <div className="hero__actions">
                 <Download />
-                <a className="btn btn--line" href="#note">
-                  예시 노트 보기
+                <a className="btn btn--line" href="#features">
+                  기능 둘러보기
                 </a>
               </div>
             </div>
-            <HeroWave />
+            <Shot
+              className="hero__shot"
+              title="다시노트 · 7회차 노트 · 데드락"
+              m={{ kind: "video", src: "note.mp4", poster: "note-poster.webp", w: 1600, h: 860 }}
+              eager
+            />
+          </div>
+        </section>
+
+        <section id="features" className="sec sec--features">
+          <div className="wrap sec__in sec__in--stack">
+            <div className="sec__head">
+              <h2>실제 앱 화면으로 보는 기능</h2>
+              <p>
+                아래 화면은 모두 다시노트에서 그대로 녹화하고 캡처했어요. 탭을 눌러 기능별로 바꿔 볼 수 있어요.
+              </p>
+            </div>
+            <Features />
           </div>
         </section>
 
@@ -100,48 +129,6 @@ export default function Page() {
               </p>
             </div>
             <Flow />
-          </div>
-        </section>
-
-        <section id="note" className="sec sec--note">
-          <div className="wrap sec__in sec__in--stack">
-            <div className="sec__head">
-              <h2>시간대별 노트와 그 시간의 슬라이드</h2>
-              <p>
-                목차에서 시각을 누르면 그 부분 정리로 바로 넘어가요. 강의 중에 띄웠던 슬라이드는 그 부분 정리 위에
-                붙어 있어요.
-              </p>
-            </div>
-            <NoteDemo />
-          </div>
-        </section>
-
-        <section id="ask" className="sec sec--ask">
-          <div className="wrap sec__in sec__split">
-            <div className="sec__head">
-              <h2>과목 전체에 묻는 질문과 출처가 붙은 답</h2>
-              <p>
-                지금까지 만든 노트와 강의자료에서 답을 찾아요. 답 아래에 몇 회차 몇 분, 몇 쪽 내용인지 붙어 있어서
-                바로 확인할 수 있어요. 수업에서 다루지 않은 질문이면 모른다고 답해요.
-              </p>
-            </div>
-            <div className="chat" aria-label="질문과 답 예시">
-              <p className="chat__q">DMA 전송이 끝나면 CPU는 그걸 어떻게 알아?</p>
-              <div className="chat__a">
-                <p>
-                  DMA 컨트롤러가 데이터를 다 옮기면 인터럽트로 CPU에 알려요. CPU는 처음에 시작 주소와 크기만 정해
-                  두고, 옮기는 동안에는 다른 일을 해요.
-                </p>
-                <ul className="chat__cite">
-                  <li style={{ "--c": "#8cc63f" } as React.CSSProperties}>7회차 40:48~45:14 · 23쪽</li>
-                  <li style={{ "--c": "#1f5bd8" } as React.CSSProperties}>7회차 29:16~40:48 · 17쪽</li>
-                </ul>
-              </div>
-              <p className="chat__q">이번 기말고사 범위가 어디까지야?</p>
-              <div className="chat__a chat__a--held">
-                <p>수업 노트와 강의자료에서 시험 범위 얘기를 찾지 못했어요. 공지를 확인해 주세요.</p>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -171,7 +158,11 @@ export default function Page() {
                 외부 서비스에 맡길지 고르면 돼요. 나중에 회차마다 바꿀 수도 있어요.
               </p>
             </div>
-            <SetupDemo />
+            <Shot
+              title="다시노트 · 첫 실행 설정 · 받아쓰기 방식"
+              m={{ kind: "image", src: "setup-stt.webp", w: 1180, h: 780 }}
+              color="var(--sun)"
+            />
           </div>
         </section>
 
@@ -308,11 +299,16 @@ export default function Page() {
             <div className="sec__head">
               <h2>자주 묻는 질문</h2>
               <p>
-                더 궁금한 점이나 버그는 GitHub 저장소 이슈로 남겨 주세요.
+                더 궁금한 점이나 버그는 GitHub 이슈로 남겨 주세요. 앱의 소스 코드도 GitHub에 공개되어 있어요.
               </p>
-              <a className="link" href={`${site.repo}/issues`}>
-                GitHub 이슈 남기기
-              </a>
+              <div className="faq__links">
+                <a className="link" href={`${site.code}/issues`}>
+                  GitHub 이슈 남기기
+                </a>
+                <a className="link" href={site.code}>
+                  소스 코드 보기
+                </a>
+              </div>
             </div>
             <div className="faq">
               {faq.map((f) => (
@@ -331,8 +327,14 @@ export default function Page() {
               {site.wordmark}
             </p>
             <h2>다시노트 Windows 앱</h2>
-            <p>무료 · Windows 10·11 64비트</p>
-            <Download />
+            <p>무료 · Windows 10·11 64비트 · 새 버전이 나오면 앱이 알아서 업데이트해요</p>
+            <div className="close__actions">
+              <Download />
+              <a className="btn btn--line" href={site.code}>
+                <GitHubIcon />
+                소스 코드 보기
+              </a>
+            </div>
           </div>
         </section>
       </main>
@@ -340,7 +342,8 @@ export default function Page() {
       <footer className="foot">
         <div className="wrap foot__in">
           <span>
-            {site.name} · 경희대학교 컴퓨터공학과 졸업프로젝트 · {site.year}
+            {site.name} · 경희대학교 컴퓨터공학과 졸업프로젝트 · {site.year} ·{" "}
+            <a href={site.code}>GitHub</a> · <a href={`${site.repo}/releases`}>릴리스</a>
           </span>
           <span className="foot__oss">
             사용한 오픈소스: Whisper·faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), freellmapi

@@ -1593,3 +1593,288 @@ button {
     display: none;
   }
 }
+
+/* ---------- 실제 앱 화면 틀 ---------- */
+.shot {
+  margin: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: #0b0b0e;
+  box-shadow: 12px 12px 0 var(--c, var(--violet));
+  margin-right: 12px;
+}
+.shot__bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 38px;
+  padding: 0 14px;
+  background: #16161a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.shot__dots {
+  display: flex;
+  gap: 7px;
+}
+.shot__dots i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #3a3a42;
+}
+.shot__dots i:first-child {
+  background: var(--rasp);
+}
+.shot__dots i:nth-child(2) {
+  background: var(--sun);
+}
+.shot__dots i:last-child {
+  background: var(--lime);
+}
+.shot__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shot__media {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #08080a;
+}
+
+/* 첫 화면: 글 아래에 실제 앱 녹화를 크게 */
+.hero--shot {
+  min-height: 0;
+}
+.hero--shot .hero__in {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  grid-template-rows: auto auto;
+  column-gap: clamp(28px, 5vw, 80px);
+  row-gap: clamp(36px, 6vh, 60px);
+  align-items: end;
+  padding-bottom: clamp(56px, 10vh, 112px);
+}
+.hero--shot .hero__text {
+  max-width: none;
+  align-self: end;
+}
+.hero--shot .hero__lede {
+  margin-top: 0;
+}
+.hero__shot {
+  grid-column: 1 / -1;
+}
+@media (max-width: 960px) {
+  .hero--shot .hero__in {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 24px;
+  }
+  .hero__shot {
+    margin-top: 16px;
+  }
+}
+.hero__shot {
+  animation: shot-in 0.9s var(--ease) 0.15s both;
+}
+@keyframes shot-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.985);
+  }
+}
+
+/* ---------- 기능 탭 ---------- */
+.feat {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(24px, 4vh, 40px);
+}
+.feat__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.feat__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 20px 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--edge);
+  background: rgba(13, 10, 23, 0.5);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 0.25s var(--spring),
+    background-color 0.2s,
+    color 0.2s,
+    box-shadow 0.25s var(--ease);
+}
+.feat__tab:hover {
+  transform: translateY(-2px);
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+.feat__tab:active {
+  transform: translateY(1px) scale(0.98);
+}
+.feat__tab[aria-selected="true"] {
+  background: #fff;
+  border-color: #fff;
+  color: var(--dark);
+  box-shadow: 0 5px 0 var(--c);
+}
+.feat__tab:focus-visible {
+  outline: 2px solid var(--violet-2);
+  outline-offset: 3px;
+}
+.feat__no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.08);
+}
+.feat__tab[aria-selected="true"] .feat__no {
+  background: var(--c);
+  color: #fff;
+}
+.feat__panel {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: clamp(28px, 4vw, 64px);
+  align-items: center;
+  animation: feat-in 0.45s var(--ease);
+}
+.feat__panel[hidden] {
+  display: none;
+}
+@keyframes feat-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.feat__text h3 {
+  font-size: clamp(22px, 2.2vw, 30px);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+  text-wrap: balance;
+}
+.feat__text p {
+  margin-top: 14px;
+  color: var(--ink-2);
+}
+.feat__text ul {
+  margin-top: 18px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+.feat__text li {
+  position: relative;
+  padding-left: 22px;
+  color: var(--ink-2);
+  font-size: 16px;
+}
+.feat__text li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--violet-2);
+}
+
+/* ---------- GitHub 링크 ---------- */
+.top__gh {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.2s;
+}
+.top__gh:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.top__gh svg,
+.close__actions svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.faq__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+}
+.close__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .feat__panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .top__gh span {
+    display: none;
+  }
+  .feat__tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: calc(var(--gutter) * -1);
+    padding: 4px var(--gutter) 10px;
+    scrollbar-width: none;
+  }
+  .feat__tab {
+    flex: none;
+  }
+  .shot {
+    box-shadow: 7px 7px 0 var(--c, var(--violet));
+    margin-right: 7px;
+  }
+  .shot__bar {
+    height: 30px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero__shot,
+  .feat__panel {
+    animation: none;
+  }
+}
+@media (max-width: 860px) {
+  .top__gh {
+    margin-left: auto;
+  }
+  .top .btn--small {
+    margin-left: 0;
+  }
+}
