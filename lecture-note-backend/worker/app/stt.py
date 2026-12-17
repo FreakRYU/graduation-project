@@ -255,7 +255,7 @@ class FasterWhisperSTT:
             segments, info = BatchedInferencePipeline(model=model).transcribe(
                 str(wav), batch_size=batch, word_timestamps=True, **common)  # 배치 방식은 VAD 가 항상 켜져 있다
         else:
-            segments, info = model.transcribe(str(wav), vad_filter=True, **common)
+            return FasterWhisperSTT._run_chunks(model, wav, common, progress)
         out = []
         for seg in segments:  # 제너레이터: 여기서 실제 전사가 진행된다
             if batch > 0 and seg.words:
@@ -265,6 +265,48 @@ class FasterWhisperSTT:
             if progress and info.duration:
                 progress(min(1.0, seg.end / info.duration))
         return _number(out)
+
+
+    @staticmethod
+    def _run_chunks(model, wav: Path, common: dict, progress: ProgressFn | None) -> list[dict]:
+        """순차 방식. faster-whisper 는 오디오 전체의 특징을 한 번에 만들어 52분이면 RAM 을 수 GB 쓰고
+        16GB PC 에서 MemoryError 가 난다. 그래서 10분 안팎씩, 조용한 곳에서 잘라 차례로 받아쓴다."""
+        from faster_whisper import decode_audio
+
+        audio = decode_audio(str(wav), sampling_rate=SR)
+        total = len(audio) / SR
+        out = []
+        for a, b in chunk_bounds(audio):
+            segments, _ = model.transcribe(audio[a:b], vad_filter=True, **common)
+            off = a / SR
+            for seg in segments:
+                out.append({"start": seg.start + off, "end": seg.end + off, "text": seg.text})
+                if progress and total:
+                    progress(min(1.0, (seg.end + off) / total))
+        return _number(out)
+
+
+SR = 16000
+
+
+def chunk_bounds(audio, chunk_sec: float = 600.0, search_sec: float = 15.0) -> list[tuple[int, int]]:
+    """오디오를 chunk_sec 안팎으로 나눌 표본 구간들. 경계마다 앞뒤 search_sec 안에서 가장 조용한 0.1초에서 자른다."""
+    import numpy as np
+
+    n = len(audio)
+    step, frame = int(chunk_sec * SR), int(0.1 * SR)
+    bounds, start = [], 0
+    while n - start > step + step // 3:  # 마지막 조각이 너무 짧아지지 않게
+        lo = start + step - int(search_sec * SR)
+        hi = min(n - frame, start + step + int(search_sec * SR))
+        win = np.asarray(audio[lo:hi + frame], dtype=np.float32)
+        k = len(win) // frame
+        energy = (win[: k * frame].reshape(k, frame) ** 2).mean(axis=1)
+        cut = lo + int(energy.argmin()) * frame + frame // 2
+        bounds.append((start, cut))
+        start = cut
+    bounds.append((start, n))
+    return bounds
 
 
 # ------------------------------------------------------------ OpenAI 호환 API

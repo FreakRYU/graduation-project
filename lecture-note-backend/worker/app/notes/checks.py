@@ -254,6 +254,27 @@ def autofix_markdown(md: str, *, section_body: bool = False) -> str:
     return text
 
 
+_BLOCK_START = re.compile(r"^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|```|---\s*$|!\[)")
+
+
+def bulletize(md: str) -> str:
+    """글머리표 없이 쓴 줄글을 글머리표로 바꾼다 (규칙 7). 모델마다 줄글로 쓰는 섹션이 섞여
+    화면에서 줄이 한 문단으로 붙어 보이는 것을 막는다. 들여쓴 줄(목록 이어짐)·표·코드는 그대로 둔다."""
+    out: list[str] = []
+    in_code = False
+    for line in md.splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            out.append(line)
+            continue
+        if in_code or not s or line[:1] in (" ", "\t") or _BLOCK_START.match(s):
+            out.append(line)
+            continue
+        out.append("- " + s)
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------ 4단계: SVG
 
 _FORBIDDEN_TAGS = {"script", "foreignObject", "iframe", "object", "embed"}
@@ -295,3 +316,22 @@ def check_svg(svg: str, max_bytes: int = 60_000, trusted_renderer: bool = False)
             if key == "href" and not v.startswith("#") and not (trusted_renderer and v.startswith("data:image/")):
                 errors.append("외부 링크 금지")
     return errors
+
+
+def fix_is_better(before: str, after: str, errors_before: list[str], errors_after: list[str]) -> bool:
+    """LLM 이 고친 결과를 받을지 정한다.
+
+    고치기는 무료 경로에서 작은 모델(8~12B)이 맡기도 해서, 잘 쓴 구간을 줄글로 바꾸거나 중간에서 끊기도 한다.
+    오류가 줄었고, 길이가 크게 줄지 않았고, 소제목(###)·굵은 용어가 사라지지 않았을 때만 받는다.
+    """
+    if not after.strip():
+        return False
+    if len(errors_after) >= len(errors_before):
+        return False
+    if len(after) < 0.8 * len(before):
+        return False
+    h3 = lambda s: len(re.findall(r"^###\s", s, re.M))
+    bold = lambda s: len(re.findall(r"\*\*[^*\n]+\*\*", s))
+    if h3(after) < h3(before) or bold(after) < bold(before) // 2:
+        return False
+    return True

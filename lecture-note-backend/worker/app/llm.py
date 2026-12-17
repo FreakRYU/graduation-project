@@ -67,6 +67,10 @@ def who_answered(resp: Any, deployment_model: str) -> tuple[str, str]:
             break
     if via and "/" in via and via not in ("cache", "idempotency"):
         provider, model = via.split("/", 1)
+        # "openrouter/free" 처럼 라우터가 모델을 고르는 경우, 응답의 model 이 실제로 답한 모델이다
+        actual = str(getattr(resp, "model", "") or "")
+        if re.search(r"(^|/)(free|auto)$", model) and "/" in actual and actual != model:
+            model = actual
         return provider, model
     model = str(getattr(resp, "model", "") or "")
     if "/" in deployment_model and not deployment_model.startswith("openai/auto"):

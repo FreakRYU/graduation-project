@@ -35,3 +35,17 @@ def test_auto_batch_size_depends_on_device_and_free_memory():
     assert auto_batch_size("cuda", 4 * gb) == 8
     assert auto_batch_size("cuda", 2 * gb) == 4
     assert auto_batch_size("cuda", gb // 2) == 0
+
+
+def test_chunk_bounds_cut_long_audio_at_quiet_points():
+    import numpy as np
+    from app.stt import SR, chunk_bounds
+
+    a = (np.random.default_rng(0).standard_normal(SR * 3130) * 0.1).astype(np.float32)
+    a[SR * 605:SR * 606] = 0  # 10분 근처의 조용한 1초
+    b = chunk_bounds(a)
+    assert b[0][0] == 0 and b[-1][1] == len(a)
+    assert all(b[i][1] == b[i + 1][0] for i in range(len(b) - 1))
+    assert abs(b[0][1] / SR - 605.5) < 1
+    assert all((y - x) / SR < 900 for x, y in b)
+    assert chunk_bounds(np.zeros(SR * 100, np.float32)) == [(0, SR * 100)]

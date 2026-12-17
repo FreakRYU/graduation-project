@@ -27,7 +27,7 @@ from ..mapping import pages_for_range, slides_for_time
 from ..textproc import fmt_hms, parse_hms
 from . import prompts
 from .signals import figure_signals
-from .checks import (autofix_markdown, check_markdown, check_svg, fixed_sections, merge_short_tail,
+from .checks import (autofix_markdown, bulletize, fix_is_better, check_markdown, check_svg, fixed_sections, merge_short_tail,
                      repair_sections, strip_outer_fence, validate_sections)
 
 log = logging.getLogger(__name__)
@@ -256,17 +256,29 @@ class NotePipeline:
         self.on_stage("verify", 0.0)
 
         async def one(sec: dict) -> dict:
-            md = sec["markdown"]
+            md = bulletize(sec["markdown"])
             rounds = 0
             errors = check_markdown(md, section_body=True)
             while errors and rounds < self.o.max_fix_rounds:
                 rounds += 1
-                md = strip_outer_fence(await self._chat(
-                    "fix", prompts.FIX_SYSTEM,
-                    prompts.FIX_USER.format(errors="\n".join(f"- {e}" for e in errors[:30]), markdown=md), ctx))
-                errors = check_markdown(md, section_body=True)
+                try:
+                    fixed = strip_outer_fence(await self._chat(
+                        "fix", prompts.FIX_SYSTEM,
+                        prompts.FIX_USER.format(errors="\n".join(f"- {e}" for e in errors[:30]), markdown=md), ctx))
+                except LLMError as e:
+                    # 고치기는 덤이다. 무료 AI 가 막혀도 노트 전체를 버리지 않고 아래 기계 보정으로 넘어간다
+                    log.warning("fix call failed for section %s, using autofix: %s", sec["ord"], e)
+                    break
+                fixed = bulletize(fixed)
+                fixed_errors = check_markdown(fixed, section_body=True)
+                if not fix_is_better(md, fixed, errors, fixed_errors):
+                    # 더 나빠진 고침은 버리고 처음 글을 기계 보정한다
+                    log.info("fix for section %s rejected (%d → %d chars)", sec["ord"], len(md), len(fixed))
+                    break
+                md, errors = fixed, fixed_errors
             if errors:
                 md = autofix_markdown(md, section_body=True)
+            md = bulletize(md)
             self.meta["fix_rounds"][str(sec["ord"])] = {"rounds": rounds,
                                                         "remaining": check_markdown(md, section_body=True)}
             return {**sec, "markdown": md}

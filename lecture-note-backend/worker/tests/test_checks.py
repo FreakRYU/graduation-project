@@ -103,3 +103,24 @@ def test_short_last_section_merged_into_previous():
     assert not errors  # 블록 단위 검사는 짧은 마지막 구간을 허용한다
     out = merge_short_tail(secs, 180)
     assert [s["title"] for s in out] == ["본론"] and out[0]["end_line"] == 40
+
+
+def test_bulletize_turns_prose_lines_into_bullets():
+    from app.notes.checks import bulletize
+    md = "### 금도\n한양의 금란은 금지명령임\n금송: 소나무 벌채 금지\n- 이미 글머리표\n  이어진 줄\n\n| a | b |\n|---|---|\n1. 단계\n```\ncode line\n```"
+    out = bulletize(md).splitlines()
+    assert out[1] == "- 한양의 금란은 금지명령임"
+    assert out[2] == "- 금송: 소나무 벌채 금지"
+    assert out[4] == "  이어진 줄"
+    assert "| a | b |" in out and "1. 단계" in out and "code line" in out
+
+
+def test_fix_is_better_rejects_worse_rewrites():
+    from app.notes.checks import fix_is_better
+    good = "### 시스템 모델\n- **리소스**: R1 … Rm\n- **인스턴스**: 타입마다 W개\n\n### 네 가지 조건\n1. 상호 배제\n2. 점유 대기\n"
+    prose = "- 시스템은 리소스를 가지며 각 리소스는 인스턴스를 가집니다. 네 가지 조건이 있습니다." 
+    assert not fix_is_better(good, prose, ["e1", "e2"], [])          # 소제목이 사라짐
+    assert not fix_is_better(good, good[:30], ["e1"], [])           # 중간에서 끊김
+    assert not fix_is_better(good, good + "\n- 덧붙임", ["e1"], ["e1"])  # 오류가 줄지 않음
+    assert not fix_is_better(good, "", ["e1"], [])
+    assert fix_is_better(good, good + "\n- 덧붙임", ["e1", "e2"], [])
