@@ -131,13 +131,15 @@ async function verifyFreellm(url, key) {
 }
 
 // ---------- Canvas LMS ----------
+// 학교 화면 주소와 Canvas API 주소가 다른 곳. 화면 주소를 넣어도 Canvas 쪽으로 보낸다
+const canvasHosts = { "e-campus.khu.ac.kr": "khcanvas.khu.ac.kr" };
 function canvasBase(input) {
   let s = String(input || "").trim();
   if (!s) return "";
   if (!/^https?:\/\//.test(s)) s = `https://${s}`;
   try {
     const u = new URL(s);
-    return `${u.protocol}//${u.host}`;
+    return `${u.protocol}//${canvasHosts[u.host] || u.host}`;
   } catch {
     return "";
   }

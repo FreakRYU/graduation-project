@@ -4,10 +4,11 @@ import { Ext, Msg, Saved, SecretField } from "../ui";
 import type { Setup } from "../setup";
 import type { StepProps } from "./Basics";
 
-const schools = [{ name: "경희대학교 e-campus", host: "e-campus.khu.ac.kr" }];
+// 경희대는 화면 주소(e-campus)와 Canvas 주소가 달라서 Canvas 쪽(khcanvas)을 쓴다
+const schools = [{ name: "경희대학교 e-campus", host: "khcanvas.khu.ac.kr" }];
 
 export function Lms({ s, set }: StepProps) {
-  const [school, setSchool] = useState(s.lms?.base.replace(/^https?:\/\//, "") ?? schools[0].host);
+  const [school, setSchool] = useState(s.lms?.base.replace(/^https?:\/\//, "").replace(/^e-campus\.khu\.ac\.kr$/, schools[0].host) ?? schools[0].host);
   const [custom, setCustom] = useState(!schools.some((x) => x.host === school));
   const lms = s.lms;
 
