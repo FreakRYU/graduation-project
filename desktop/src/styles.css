@@ -24,6 +24,7 @@
   --r: 14px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --tint: 255, 255, 255; /* 옅은 선·칸 색. 밝은 화면에선 보라로 바뀐다 */
   color-scheme: dark;
 }
 
@@ -80,7 +81,7 @@ body::before {
 }
 body::after {
   inset: 0;
-  background: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1.4px) 0 0 / 28px 28px;
+  background: radial-gradient(rgba(var(--tint), 0.05) 1px, transparent 1.4px) 0 0 / 28px 28px;
   mask-image: linear-gradient(to bottom, #000, transparent 85%);
 }
 @keyframes drift {
@@ -134,7 +135,7 @@ h1:focus {
   padding: 0 150px 0 20px;
   background: rgba(8, 8, 10, 0.62);
   backdrop-filter: blur(14px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(var(--tint), 0.08);
 }
 .title__word {
   font-family: var(--display);
@@ -190,7 +191,7 @@ h1:focus {
   opacity: 0.55;
 }
 .rail button:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--tint), 0.05);
   color: var(--ink);
 }
 .rail__num {
@@ -219,7 +220,7 @@ h1:focus {
   color: var(--violet-2);
 }
 .rail li.is-now button {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--tint), 0.06);
   color: var(--ink);
 }
 .rail li.is-now .rail__num {
@@ -1134,7 +1135,7 @@ em.soft {
 }
 .crumbs button:hover {
   color: var(--ink);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--tint), 0.06);
 }
 .crumbs .is-now {
   color: var(--ink);
@@ -1148,7 +1149,7 @@ em.soft {
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--edge);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--tint), 0.04);
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
@@ -1159,7 +1160,7 @@ em.soft {
 }
 .title__btn:hover,
 .term select:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--tint), 0.1);
 }
 
 .page--wide > * {
@@ -1198,7 +1199,7 @@ em.soft {
   font-size: 13px;
   padding: 1px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--tint), 0.08);
   color: var(--ink-2);
 }
 .back {
@@ -1219,7 +1220,7 @@ em.soft {
 }
 .back:hover {
   color: var(--ink);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--tint), 0.05);
 }
 .eyebrow--course {
   color: var(--ink-2);
@@ -1472,7 +1473,7 @@ em.soft {
   gap: 14px;
   padding: 18px 20px;
   border-radius: var(--r);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--tint), 0.03);
   border: 1px solid var(--line);
   color: var(--ink-2);
   font-size: 14.5px;
@@ -1852,7 +1853,7 @@ em.soft {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: conic-gradient(var(--violet-2) calc(var(--p) * 1%), rgba(255, 255, 255, 0.14) 0);
+  background: conic-gradient(var(--violet-2) calc(var(--p) * 1%), rgba(var(--tint), 0.14) 0);
   -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px);
   mask: radial-gradient(circle, transparent 3.5px, #000 4px);
 }
@@ -3348,7 +3349,7 @@ em.soft {
   padding: 0 12px;
   border: 1.5px solid var(--edge);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--tint), 0.04);
   color: var(--ink);
   font: 500 14px var(--font);
 }
@@ -4249,13 +4250,13 @@ details.nsec--summary:not([open]) {
 .nview__titlerow .nview__by {
   margin-top: 4px;
   padding: 4px 12px 4px 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(var(--tint), 0.06);
+  border: 1px solid rgba(var(--tint), 0.14);
 }
 .nview__titlerow .nview__by > span:first-child {
   color: var(--ink-3);
   font-weight: 600;
-  border-right-color: rgba(255, 255, 255, 0.16);
+  border-right-color: rgba(var(--tint), 0.16);
 }
 .nview__titlerow .mstack__text {
   color: var(--ink-2, #c9cbd6);
@@ -4437,7 +4438,7 @@ details.nsec--summary:not([open]) {
 .nextra__page {
   position: relative;
   padding: 8px;
-  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  border: 1.5px dashed rgba(var(--tint), 0.22);
   border-radius: 10px;
   cursor: grab;
 }
@@ -4802,8 +4803,8 @@ details.nsec--summary:not([open]) {
   max-width: 96%;
   padding: 10px 13px;
   border-radius: 14px 14px 14px 4px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(var(--tint), 0.06);
+  border: 1px solid rgba(var(--tint), 0.08);
 }
 .nchat__answer {
   font-size: 14px;
@@ -4897,7 +4898,7 @@ details.nsec--summary:not([open]) {
   display: flex;
   gap: 8px;
   padding: 10px 12px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(var(--tint), 0.08);
 }
 .nchat__form input {
   flex: 1;
@@ -4906,7 +4907,7 @@ details.nsec--summary:not([open]) {
   padding: 0 12px;
   border: 1.5px solid var(--edge);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--tint), 0.04);
   color: var(--ink);
   font: 500 14px/1 var(--font);
 }
@@ -4980,7 +4981,7 @@ details.nsec--summary:not([open]) {
   .nside-stack > .nplay.nplay--side {
     flex: none;
     border: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    border-top: 1px solid rgba(var(--tint), 0.12);
     border-radius: 0;
     padding: 10px 14px 10px 10px;
     background: transparent;
@@ -5322,9 +5323,9 @@ details.nsec--summary:not([open]) {
   align-items: center;
   height: 32px;
   padding: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(var(--tint), 0.14);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--tint), 0.05);
   cursor: pointer;
   isolation: isolate;
 }
@@ -5350,7 +5351,7 @@ details.nsec--summary:not([open]) {
   left: 3px;
   width: calc(50% - 3px);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--tint), 0.14);
   transition: transform 0.35s cubic-bezier(0.3, 1.3, 0.5, 1), background 0.25s;
 }
 .nswitch.is-on .nswitch__knob {
@@ -5403,7 +5404,7 @@ details.nsec--summary:not([open]) {
 .nchat__src {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(var(--tint), 0.08);
 }
 .nchat__srchead {
   margin: 0 0 6px;
@@ -5582,7 +5583,7 @@ details.nsec--summary:not([open]) {
 }
 .nchat__ideas button {
   padding: 8px 13px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(var(--tint), 0.16);
   border-radius: 10px;
   background: transparent;
   color: var(--ink);
@@ -5634,5 +5635,146 @@ details.nsec--summary:not([open]) {
 @media (prefers-reduced-motion: reduce) {
   .upd-pill__dot {
     animation: none;
+  }
+}
+
+/* ==========================================================
+   밝은 화면 (설정의 화면 밝기 → 밝게, html[data-theme="light"])
+   소개 페이지처럼 아주 연한 보라 바탕에 진한 글자. 위의 어두운 바탕 규칙을 덮어쓴다.
+   ========================================================== */
+:root[data-theme="light"] {
+  --ink: #101828;
+  --ink-2: #475467;
+  --ink-3: #667085;
+  --line: #e6e0f5;
+  --edge: #d6cdef;
+  --paper: #f5f1ff;
+  --surface: #ffffff;
+  --violet-2: #7c3aed;
+  --tint: 91, 33, 182;
+  color-scheme: light;
+}
+[data-theme="light"] .title {
+  background: rgba(255, 255, 255, 0.78);
+  border-bottom-color: var(--line);
+}
+[data-theme="light"] .bar {
+  background: rgba(255, 255, 255, 0.8);
+}
+[data-theme="light"] .btn--line {
+  border-color: var(--ink);
+  background: #fff;
+}
+[data-theme="light"] .btn--line:hover {
+  background: #f1ebff;
+}
+[data-theme="light"] .term select option {
+  background: #fff;
+}
+[data-theme="light"] .nswitch__knob {
+  background: var(--violet);
+}
+[data-theme="light"] .nswitch.is-on .nswitch__knob {
+  background: var(--violet);
+}
+
+/* ---------- 챗봇: 어두운 판의 흰 글씨를 밝은 판의 진한 글씨로 뒤집는다 ---------- */
+[data-theme="light"] .nchat-full {
+  background:
+    radial-gradient(900px 500px at 10% 0%, rgba(109, 40, 217, 0.1), transparent 70%),
+    radial-gradient(800px 500px at 100% 100%, rgba(37, 99, 235, 0.06), transparent 70%),
+    var(--paper);
+}
+[data-theme="light"] .nchat__answer,
+[data-theme="light"] .nchat__answer p,
+[data-theme="light"] .nchat__answer li,
+[data-theme="light"] .nchat__answer strong,
+[data-theme="light"] .nchat__answer em {
+  color: var(--ink);
+}
+[data-theme="light"] .nchat__ref {
+  border-color: rgba(124, 58, 237, 0.35);
+  background: #f1ebff;
+  color: #5b21b6;
+}
+[data-theme="light"] .nchat__ref:hover {
+  color: #fff;
+}
+[data-theme="light"] .nchat__src,
+[data-theme="light"] .nchat__src button {
+  color: var(--ink-2);
+}
+[data-theme="light"] .nchat__held {
+  color: #b42318;
+}
+[data-theme="light"] .nchat__ideas button {
+  border-color: var(--edge);
+  background: #fff;
+}
+[data-theme="light"] .nchat__ideas button:hover {
+  border-color: var(--violet);
+  background: #f1ebff;
+}
+/* 노트 위에 떠 있는 질문 줄과 펼친 질문 상자 */
+[data-theme="light"] .npaper .nask-bar,
+[data-theme="light"] .nask.is-open {
+  --ink: #101828;
+  --ink-3: #667085;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    0 10px 30px rgba(76, 29, 149, 0.16),
+    0 0 0 4px rgba(139, 92, 246, 0.14);
+}
+[data-theme="light"] .nask__input,
+[data-theme="light"] .nask input,
+[data-theme="light"] .nask textarea {
+  color: var(--ink);
+}
+[data-theme="light"] .nask.is-open .nask__piece {
+  background: #fff;
+}
+[data-theme="light"] .nfloat__acts {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 8px 24px rgba(76, 29, 149, 0.16),
+    0 0 0 1px var(--line);
+}
+[data-theme="light"] .nfloat__acts .btn {
+  color: var(--ink);
+  border-color: var(--edge);
+}
+[data-theme="light"] .nfloat__acts .btn:hover {
+  background: #f1ebff;
+}
+
+/* ---------- 화면 밝기 고르기 (설정 / 위 막대) ---------- */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+}
+.theme-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* 넓은 창의 전체 화면 질문: 질문은 오른쪽 칸, 답은 왼쪽 칸으로 나눠 세로로 겹치지 않게 */
+@media (min-width: 1100px) {
+  .nchat.nchat--full {
+    max-width: 1240px;
+  }
+  .nchat--full .nchat__list {
+    gap: 40px;
+  }
+  .nchat--full .nchat__q {
+    max-width: 30%;
+    margin-top: 16px;
+    margin-bottom: 36px;
+  }
+  .nchat--full .nchat__a {
+    max-width: 66%;
+    margin-right: auto;
   }
 }

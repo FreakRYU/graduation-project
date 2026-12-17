@@ -249,7 +249,8 @@ function createWindow() {
     backgroundColor: "#08080a",
     title: "다시노트",
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#08080a", symbolColor: "#c4c4cc", height: 44 },
+    // 창 단추 칸은 투명하게: 뒤의 앱 제목줄(색, 아래 선)이 그대로 비쳐 한 줄로 이어 보이게
+    titleBarOverlay: { color: "#00000000", symbolColor: "#c4c4cc", height: 44 },
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -285,6 +286,18 @@ function createWindow() {
 }
 
 ipcMain.handle("setup:get", () => readJson("setup.json", {}));
+// 화면 밝기에 맞춰 Windows 창 단추(최소화·최대화·닫기) 칸과 창 바탕색을 바꾼다
+ipcMain.handle("theme:set", (e, theme) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return;
+  const light = theme === "light";
+  try {
+    win.setTitleBarOverlay({ color: "#00000000", symbolColor: light ? "#344054" : "#c4c4cc", height: 44 });
+  } catch {
+    /* 창 단추 칸이 없는 환경 */
+  }
+  win.setBackgroundColor(light ? "#f5f1ff" : "#08080a");
+});
 ipcMain.handle("setup:save", async (_e, patch) => {
   const cur = await readJson("setup.json", {});
   const next = { ...cur, ...patch, savedAt: new Date().toISOString() };

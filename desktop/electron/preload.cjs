@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("desktop", {
   getSetup: () => ipcRenderer.invoke("setup:get"),
+  setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
   saveSetup: (patch) => ipcRenderer.invoke("setup:save", patch),
   getCourses: () => ipcRenderer.invoke("courses:get"),
   saveCourses: (list) => ipcRenderer.invoke("courses:save", list),

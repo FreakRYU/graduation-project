@@ -58,10 +58,9 @@ export default function Hook() {
       const run = el.offsetHeight - 2 * innerHeight;
       return { from: top + (run * (STEPS - 1)) / STEPS, up: top + run, down: top + run + innerHeight };
     };
-    const glide = (to: number) => {
+    const glide = (to: number, dur = 850) => {
       const y0 = scrollY;
       const t0 = performance.now();
-      const dur = 850;
       cancelAnimationFrame(anim);
       const step = (t: number) => {
         const k = Math.min(1, (t - t0) / dur);
@@ -97,14 +96,46 @@ export default function Hook() {
       if (Math.abs(e.deltaY) < 1 || e.ctrlKey) return;
       if (snap(Math.sign(e.deltaY))) e.preventDefault();
     };
+    // 휴대폰: 이야기 구간 안에서는 한 번 밀 때 한 장면씩만 넘긴다 (손가락 튕김으로 여러 장면이 지나가지 않게)
+    const stops = () => {
+      const top = el.getBoundingClientRect().top + scrollY;
+      const run = el.offsetHeight - 2 * innerHeight;
+      const s: number[] = [];
+      for (let i = 0; i < STEPS - 1; i++) s.push(top + (run * (i + 0.5)) / STEPS);
+      s.push(top + run, top + run + innerHeight);
+      return s;
+    };
+    const inStory = (dy: number) => {
+      const s = stops();
+      const y = scrollY;
+      return y < s[s.length - 1] - 2 || (dy < 0 && y <= s[s.length - 1] + 2);
+    };
     let touchY = 0;
+    let held = false;
     const touchStart = (e: TouchEvent) => {
       touchY = e.touches[0].clientY;
+      held = false;
     };
     const touchMove = (e: TouchEvent) => {
       const dy = touchY - e.touches[0].clientY;
-      if (Math.abs(dy) < 6) return;
-      if (snap(Math.sign(dy)) && e.cancelable) e.preventDefault();
+      if (!held && Math.abs(dy) < 6) return;
+      if (held || anim || inStory(dy)) {
+        held = true;
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+    const touchEnd = (e: TouchEvent) => {
+      if (!held) return;
+      held = false;
+      const dy = touchY - e.changedTouches[0].clientY;
+      if (Math.abs(dy) < 30 || anim) return;
+      const s = stops();
+      const y = scrollY;
+      let i = 0;
+      for (let k = 1; k < s.length; k++) if (Math.abs(s[k] - y) < Math.abs(s[i] - y)) i = k;
+      const n = Math.max(0, Math.min(s.length - 1, i + (dy > 0 ? 1 : -1)));
+      if (n === 0 && dy < 0 && y > s[0] + 2) return glide(el.getBoundingClientRect().top + scrollY, 550); // 맨 처음 화면으로
+      if (n !== i || Math.abs(s[n] - y) > 2) glide(s[n], n >= s.length - 2 ? 800 : 550);
     };
     const keys = (e: KeyboardEvent) => {
       const d = ["ArrowDown", "PageDown", " "].includes(e.key) ? 1 : ["ArrowUp", "PageUp"].includes(e.key) ? -1 : 0;
@@ -116,6 +147,7 @@ export default function Hook() {
     addEventListener("wheel", wheel, { passive: false });
     addEventListener("touchstart", touchStart, { passive: true });
     addEventListener("touchmove", touchMove, { passive: false });
+    addEventListener("touchend", touchEnd, { passive: true });
     addEventListener("keydown", keys);
     addEventListener("scroll", on, { passive: true });
     addEventListener("resize", on);
@@ -127,6 +159,7 @@ export default function Hook() {
       removeEventListener("wheel", wheel);
       removeEventListener("touchstart", touchStart);
       removeEventListener("touchmove", touchMove);
+      removeEventListener("touchend", touchEnd);
       removeEventListener("keydown", keys);
       cancelAnimationFrame(raf);
       cancelAnimationFrame(anim);

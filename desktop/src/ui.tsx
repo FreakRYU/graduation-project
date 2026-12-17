@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { desktop } from "./bridge";
+import { ThemeToggle } from "./theme";
 
 export function Ext({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -125,7 +126,13 @@ export function Shell({ children, bar, one }: { children: ReactNode; bar?: React
     <div className="shell">
       <header className="title">
         <span className="title__word">dasi</span>
-        {bar ?? <span className="title__sub">첫 실행 설정</span>}
+        {bar ?? (
+          <>
+            <span className="title__sub">첫 실행 설정</span>
+            <span className="title__gap" />
+            <ThemeToggle />
+          </>
+        )}
       </header>
       <div className={`frame${one ? " frame--one" : ""}`}>{children}</div>
     </div>

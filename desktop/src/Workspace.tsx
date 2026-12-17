@@ -12,6 +12,7 @@ import {
 } from "./courses";
 import { Downloads, Engine, percent, useDownloads, useWorker } from "./Downloads";
 import { UpdatePill } from "./UpdatePill";
+import { ThemeToggle } from "./theme";
 import {
   ConfirmDelete,
   ConfirmLecture,
@@ -217,6 +218,7 @@ export default function Workspace({
           </select>
         </label>
       )}
+      <ThemeToggle />
       <button type="button" className="title__btn" onClick={() => reopen()}>
         설정
       </button>

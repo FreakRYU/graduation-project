@@ -3597,3 +3597,61 @@ body {
     justify-self: start;
   }
 }
+
+/* dasi 글자: i 점이 글자 상자 밖으로 나와 잘리지 않게 여유를 준다 */
+.hook__name span {
+  padding: 0.08em 0.03em 0.06em;
+  margin: -0.08em -0.03em 0;
+}
+
+/* 지난 질문 카드: 넓은 화면에선 왼쪽 셋, 오른쪽 셋을 같은 간격으로 (조금 위로) */
+@media (min-width: 900px) {
+  .hook__ask {
+    top: 54%;
+  }
+  .hook__ask:nth-child(odd) {
+    --cx: -34vw;
+  }
+  .hook__ask:nth-child(even) {
+    --cx: 34vw;
+  }
+  .hook__ask:nth-child(1),
+  .hook__ask:nth-child(2) {
+    --cy: -25svh;
+  }
+  .hook__ask:nth-child(3),
+  .hook__ask:nth-child(4) {
+    --cy: 1svh;
+  }
+  .hook__ask:nth-child(5),
+  .hook__ask:nth-child(6) {
+    --cy: 27svh;
+  }
+}
+
+/* 휴대폰: 받아쓰기·무료 AI 흐름 그림이 너무 작아지지 않게 읽을 만한 크기로 두고 옆으로 밀어 본다 */
+@media (max-width: 600px) {
+  .gate {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    margin-inline: -20px;
+    padding-inline: 20px;
+  }
+  .gate::-webkit-scrollbar {
+    display: none;
+  }
+  .gate svg {
+    min-width: 560px;
+  }
+  .gate::after {
+    content: "옆으로 밀어서 끝까지 볼 수 있어요 →";
+    position: sticky;
+    left: 0;
+    display: block;
+    margin-top: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+}
