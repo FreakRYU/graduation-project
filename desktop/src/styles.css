@@ -3706,3 +3706,31 @@ details.nsec--summary:not([open]) {
   font-size: 13px;
   color: #b42318;
 }
+
+/* 노트 보기에서 그림을 끌어 옮길 때 */
+.nslide[draggable="true"],
+.nfig[draggable="true"] {
+  cursor: grab;
+}
+.nslide[draggable="true"]:active,
+.nfig[draggable="true"]:active {
+  cursor: grabbing;
+}
+.ndrop {
+  position: fixed;
+  height: 3px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: #7c5cff;
+  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.2);
+  pointer-events: none;
+  z-index: 30;
+}
+.nview__moveerr {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 14px;
+}

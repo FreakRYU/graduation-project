@@ -1,17 +1,18 @@
 // 다 만든 노트 보기: 왼쪽 목차, 오른쪽 종이(요약 → 시간대별 섹션, 섹션마다 그때 띄운 슬라이드와 그림).
 // 받아쓴 글로 바꿔 볼 수 있고, 마크다운으로 저장한다.
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { ModelStack } from "./AiBits";
 import { desktop, type AskCite, type Note, type NoteMedia, type NoteSection } from "./bridge";
 import { NoteEditor } from "./NoteEdit";
-import { clock, dropHead, html, mediaLabel, mediaOf, piecesOf } from "./noteParts";
+import { clock, dropHead, dropSlots, html, mediaKey, mediaLabel, mediaOf, moveMedia, piecesOf } from "./noteParts";
 import type { Course } from "./courses";
 import { duration, type Lecture } from "./lectures";
 import { Icon, Modal } from "./Home";
 import type { Setup } from "./setup";
 import { NotionConnect } from "./steps/Links";
 
-function Prose({ md }: { md: string }) {
+function Prose({ md, piece }: { md: string; piece?: number }) {
   const out = useMemo(() => html(md), [md]);
   // 노트 안 링크는 앱 안에서 열지 않고 브라우저로
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -21,11 +22,35 @@ function Prose({ md }: { md: string }) {
     const href = a.getAttribute("href") || "";
     if (/^https?:\/\//.test(href)) desktop.openUrl(href);
   };
-  return <div className="prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: out }} />;
+  return <div className="prose" data-piece={piece} onClick={onClick} dangerouslySetInnerHTML={{ __html: out }} />;
 }
 
 /** 슬라이드·그림·사진. 한 장씩 노트 폭에 꽉 차게 */
-function Media({ items, title, onZoom }: { items: NoteMedia[]; title: string; onZoom: (src: string, alt: string) => void }) {
+function Media({
+  items,
+  title,
+  onZoom,
+  onDrag,
+}: {
+  items: NoteMedia[];
+  title: string;
+  onZoom: (src: string, alt: string) => void;
+  /** 있으면 끌어서 글 사이로 옮길 수 있다 */
+  onDrag?: (key: string | null) => void;
+}) {
+  const drag = (m: NoteMedia) =>
+    onDrag
+      ? {
+          draggable: true,
+          onDragStart: (e: DragEvent) => {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/x-dasi-media", mediaKey(m));
+            onDrag(mediaKey(m));
+          },
+          onDragEnd: () => onDrag(null),
+          title: "끌어서 글 사이로 옮길 수 있어요",
+        }
+      : {};
   const runs: NoteMedia[][] = [];
   for (const m of items) {
     const last = runs.at(-1);
@@ -43,10 +68,11 @@ function Media({ items, title, onZoom }: { items: NoteMedia[]; title: string; on
                   key={`${x.page}-${x.startSec}`}
                   type="button"
                   className="nslide"
+                  {...drag(x)}
                   onClick={() => onZoom(x.url, `${x.page}쪽`)}
                   aria-label={`${x.page}쪽 슬라이드 크게 보기`}
                 >
-                  <img src={x.url} alt={`${x.page}쪽 슬라이드`} loading="lazy" />
+                  <img src={x.url} alt={`${x.page}쪽 슬라이드`} loading="lazy" draggable={false} />
                   <span className="nslide__tag">
                     {x.page}쪽 · {clock(x.startSec)}
                   </span>
@@ -59,10 +85,11 @@ function Media({ items, title, onZoom }: { items: NoteMedia[]; title: string; on
             key={i}
             type="button"
             className="nfig"
+            {...drag(run[0])}
             onClick={() => onZoom(run[0].url, mediaLabel(run[0], title))}
             aria-label={`${mediaLabel(run[0], title)} 크게 보기`}
           >
-            <img src={run[0].url} alt={mediaLabel(run[0], title)} loading="lazy" />
+            <img src={run[0].url} alt={mediaLabel(run[0], title)} loading="lazy" draggable={false} />
           </button>
         ),
       )}
@@ -421,6 +448,66 @@ export function NoteView({
     document.getElementById(`n-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  /* 노트 보기에서 슬라이드·그림을 끌어 글 사이(문단·목록 줄 사이)로 옮긴다. 놓으면 바로 고친 노트로 저장 */
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [moveErr, setMoveErr] = useState("");
+  const [dropLine, setDropLine] = useState<{ ord: number; at: number; y: number; x: number; w: number } | null>(null);
+  const canDrag = !!note && !lecture.sample && !editing;
+  const spotOf = (e: DragEvent<HTMLElement>, s: NoteSection) => {
+    const sec = e.currentTarget;
+    const body = dropHead(s.markdown);
+    const cands: { y: number; at: number }[] = [];
+    const h2 = sec.querySelector("h2");
+    if (h2) cands.push({ y: h2.getBoundingClientRect().bottom + 6, at: 0 });
+    const pieces = piecesOf(body, mediaOf(s));
+    sec.querySelectorAll<HTMLElement>(".prose[data-piece]").forEach((div) => {
+      const p = pieces[Number(div.dataset.piece)];
+      if (!p || p.kind !== "text") return;
+      const slots = dropSlots(p.src, p.md);
+      const deep = [...div.querySelectorAll<HTMLElement>(":scope > *, li")].filter(
+        (el) => el.tagName !== "UL" && el.tagName !== "OL" && !(el.tagName === "LI" && el.closest("blockquote, table")),
+      );
+      const top = [...div.children] as HTMLElement[];
+      const [els, offs] = deep.length === slots.deep.length ? [deep, slots.deep] : [top, slots.top];
+      if (els.length === offs.length)
+        els.forEach((el, i) => {
+          const o = offs[i];
+          if (o !== null) cands.push({ y: el.getBoundingClientRect().top - 2, at: p.from + o });
+        });
+      const r = div.getBoundingClientRect();
+      cands.push({ y: r.bottom + 4, at: p.from + p.src.length });
+    });
+    if (!cands.length) return null;
+    const best = cands.reduce((a, b) => (Math.abs(b.y - e.clientY) < Math.abs(a.y - e.clientY) ? b : a));
+    const r = sec.getBoundingClientRect();
+    return { ord: s.ord, at: Math.min(best.at, body.length), y: best.y, x: r.left, w: r.width };
+  };
+  const dragOver = (e: DragEvent<HTMLElement>, s: NoteSection) => {
+    if (!dragKey) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const spot = spotOf(e, s);
+    setDropLine((old) => (old && spot && old.ord === spot.ord && old.at === spot.at && old.y === spot.y ? old : spot));
+  };
+  const drop = async (e: DragEvent<HTMLElement>, s: NoteSection) => {
+    const key = dragKey;
+    const spot = spotOf(e, s);
+    setDragKey(null);
+    setDropLine(null);
+    if (!note || !key || !spot) return;
+    e.preventDefault();
+    const n = moveMedia(note, key, spot.ord, spot.at);
+    if (n === note) return;
+    const before = note;
+    setNote({ ...n, edited: true });
+    setMoveErr("");
+    const res = await desktop.saveNoteEdit(lecture.id, n);
+    if (res.error) {
+      setNote(before);
+      setMoveErr(`옮긴 자리를 저장하지 못했어요: ${res.error}`);
+    }
+  };
+
   const saveEdit = async (n: Note) => {
     const r = await desktop.saveNoteEdit(lecture.id, n);
     if (r.error) return `저장하지 못했어요: ${r.error}`;
@@ -643,6 +730,7 @@ export function NoteView({
             </div>
           ) : (
           <div className="npaper" ref={paper}>
+            {moveErr && <p className="nview__moveerr">{moveErr}</p>}
             {note.summaryMd && (
               <details
                 id="n-summary"
@@ -658,7 +746,13 @@ export function NoteView({
               </details>
             )}
             {note.sections.map((s) => (
-              <section key={s.ord} id={`n-${s.ord}`} className="nsec">
+              <section
+                key={s.ord}
+                id={`n-${s.ord}`}
+                className="nsec"
+                onDragOver={canDrag ? (e) => dragOver(e, s) : undefined}
+                onDrop={canDrag ? (e) => drop(e, s) : undefined}
+              >
                 {hasAudio ? (
                   <button type="button" className="nsec__time" onClick={() => play(s.startSec)} title="이 부분부터 녹음 듣기">
                     <Icon name="play" /> {clock(s.startSec)} – {clock(s.endSec)}
@@ -671,13 +765,24 @@ export function NoteView({
                 <h2>{s.title}</h2>
                 {piecesOf(dropHead(s.markdown), mediaOf(s)).map((p, i) =>
                   p.kind === "media" ? (
-                    <Media key={i} items={p.items} title={s.title} onZoom={(src, alt) => setZoom({ src, alt })} />
+                    <Media
+                      key={i}
+                      items={p.items}
+                      title={s.title}
+                      onZoom={(src, alt) => setZoom({ src, alt })}
+                      onDrag={canDrag ? (k) => (setDragKey(k), k || setDropLine(null)) : undefined}
+                    />
                   ) : (
-                    <Prose key={i} md={p.md} />
+                    <Prose key={i} md={p.md} piece={i} />
                   ),
                 )}
               </section>
             ))}
+            {dropLine &&
+              createPortal(
+                <div className="ndrop" style={{ top: dropLine.y, left: dropLine.x, width: dropLine.w }} aria-hidden="true" />,
+                document.body,
+              )}
           </div>
           )}
           {!lecture.sample && !editing && side && (
