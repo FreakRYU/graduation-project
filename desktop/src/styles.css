@@ -2585,14 +2585,12 @@ em.soft {
   border-top: 0;
 }
 
+/* 슬라이드는 한 장씩 노트 폭에 꽉 차게 */
 .nslides {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
-  margin: 4px 0 18px;
-}
-.nslides.is-one {
-  grid-template-columns: minmax(0, 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 4px 0 20px;
 }
 .nslide,
 .nfig {
@@ -2605,11 +2603,15 @@ em.soft {
   overflow: hidden;
   cursor: zoom-in;
 }
+.nslide {
+  width: 100%;
+}
 .nslide img {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: contain;
+  height: auto;
+  /* 불러오기 전에도 자리를 잡아 둬서 목차·근거로 옮겨 갈 때 화면이 밀리지 않게 */
+  aspect-ratio: auto 16 / 9;
   transition: transform 0.3s var(--ease);
 }
 .nslide:hover img,
@@ -3278,4 +3280,106 @@ em.soft {
 }
 .qa__a--held .btn {
   margin-top: 12px;
+}
+
+/* ---------- 넓은 화면: 노트 오른쪽에 받아쓴 글 ---------- */
+.nside,
+.only-wide {
+  display: none;
+}
+@media (min-width: 1480px) {
+  .page--wide > .nview:has(.nlayout.has-side) {
+    max-width: 1640px;
+  }
+  .nlayout.has-side {
+    grid-template-columns: 220px minmax(0, 1fr) clamp(300px, 22vw, 380px);
+  }
+  .only-wide {
+    display: inline-flex;
+  }
+  .nside {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: calc(100vh - 140px);
+    min-height: 0;
+    padding: 16px 0 0;
+    border: 1.5px solid var(--edge);
+    border-radius: var(--r);
+    background: var(--surface);
+  }
+}
+.nside__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 18px;
+}
+.nside__head h2 {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.nside__hint,
+.nside__msg {
+  padding: 0 18px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.nside__msg {
+  padding-bottom: 18px;
+}
+.nside__find {
+  margin: 2px 14px 4px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1.5px solid var(--edge);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  font: 500 14px var(--font);
+}
+.nside__find:focus {
+  outline: none;
+  border-color: var(--violet);
+}
+.nside__list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+.nside__list button {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0 8px 8px 0;
+  background: none;
+  color: var(--ink-3);
+  font: 400 13.5px/1.6 var(--font);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.nside__list button:hover {
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--ink);
+}
+.nside__list li.is-now button {
+  border-left-color: var(--violet-2);
+  background: rgba(124, 92, 255, 0.1);
+  color: var(--ink);
+}
+.nside__list time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--violet-2);
+  padding-top: 2px;
 }

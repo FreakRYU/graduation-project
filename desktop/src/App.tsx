@@ -92,6 +92,7 @@ export default function App() {
     return (
       <Workspace
         s={s}
+        update={update}
         fresh={fresh}
         reopen={(to = last) => {
           setFresh(false);

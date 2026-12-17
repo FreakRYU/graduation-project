@@ -3,6 +3,7 @@ package kr.ac.khu.lecturenote.export;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,11 @@ public class NoteExporter {
     public record Options(boolean slides, boolean figures, boolean stripTitle) {
     }
 
+    /** 저장된 노트 대신 보낼 제목·글·사진(data URL). 비어 있으면 저장된 것을 쓴다 */
+    public record Edited(String title, String markdown, List<String> photos) {
+        static final Edited NONE = new Edited(null, null, null);
+    }
+
     public record NotionResult(String pageId, String url, int blocks, int images) {
     }
 
@@ -34,6 +40,7 @@ public class NoteExporter {
     static final String FIGURE_PLACEHOLDER = "*(그림: 웹 화면에서 표시)*";
     private static final Pattern SLIDE_IMG = Pattern.compile("!\\[([^\\]]*)\\]\\(slide:(\\d+)\\)");
     private static final Pattern FIGURE_IMG = Pattern.compile("!\\[([^\\]]*)\\]\\(figure:(\\d+)\\)");
+    private static final Pattern DATA_IMG = Pattern.compile("data:image/(jpeg|png|gif|webp);base64,");
     private static final Pattern SECTION_HEADING = Pattern.compile("^## \\[");
 
     private final JdbcClient jdbc;
@@ -103,8 +110,8 @@ public class NoteExporter {
     }
 
     /** 노션 상위 페이지 아래에 새 페이지로 만든다 */
-    public NotionResult toNotion(long lectureId, String token, String parentPageId, Options o) {
-        return toNotion(lectureId, NotionClient.create(notionApi(props), token), parentPageId, o);
+    public NotionResult toNotion(long lectureId, String token, String parentPageId, Options o, Edited edited) {
+        return toNotion(lectureId, NotionClient.create(notionApi(props), token), parentPageId, o, edited);
     }
 
     public static String notionApi(AppProperties props) {
@@ -112,12 +119,15 @@ public class NoteExporter {
         return api == null || api.isBlank() ? "https://api.notion.com/v1" : api;
     }
 
-    NotionResult toNotion(long lectureId, NotionClient notion, String parentPageId, Options o) {
-        String md = portable(lectureId, o);
+    NotionResult toNotion(long lectureId, NotionClient notion, String parentPageId, Options o, Edited edited) {
+        String md = blank(edited.markdown()) ? portable(lectureId, o) : edited.markdown();
+        String title = blank(edited.title()) ? title(lectureId) : edited.title().strip();
+        List<String> photos = edited.photos() == null ? List.of() : edited.photos();
         Map<String, String> uploaded = new HashMap<>();
         int[] images = {0};
         List<Map<String, Object>> blocks = new NotionBlocks(dest -> {
-            String id = uploaded.computeIfAbsent(dest, d -> upload(lectureId, notion, d));
+            String id = uploaded.computeIfAbsent(dest, d -> d.startsWith("photo:")
+                    ? uploadPhoto(notion, d, photos) : upload(lectureId, notion, d));
             if (id == null || id.isEmpty()) {
                 return null;
             }
@@ -125,13 +135,44 @@ public class NoteExporter {
             return Map.of("type", "file_upload", "file_upload", Map.of("id", id));
         }).convert(md);
         List<List<Map<String, Object>>> parts = NotionBlocks.batches(blocks, 900);
-        Map<String, Object> page = notion.createPage(parentPageId, title(lectureId),
+        Map<String, Object> page = notion.createPage(parentPageId, title,
                 parts.isEmpty() ? List.of() : parts.get(0));
         String pageId = String.valueOf(page.get("id"));
-        for (List<Map<String, Object>> part : parts.subList(Math.min(1, parts.size()), parts.size())) {
-            notion.append(pageId, part);
+        try {
+            for (List<Map<String, Object>> part : parts.subList(Math.min(1, parts.size()), parts.size())) {
+                notion.append(pageId, part);
+            }
+        } catch (ApiException e) {
+            notion.trash(pageId);   // 반쯤 쓴 페이지가 남으면 다시 보낼 때 헷갈린다
+            throw e;
         }
         return new NotionResult(pageId, String.valueOf(page.get("url")), blocks.size(), images[0]);
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    /** photo:0 → photos[0] (data:image/jpeg;base64,…) 을 올린다. 그림이 아니면 "" */
+    static String uploadPhoto(NotionClient notion, String dest, List<String> photos) {
+        int i;
+        try {
+            i = Integer.parseInt(dest.substring(6));
+        } catch (NumberFormatException e) {
+            return "";
+        }
+        Matcher m = i < 0 || i >= photos.size() ? null : DATA_IMG.matcher(photos.get(i));
+        if (m == null || !m.lookingAt()) {
+            return "";
+        }
+        byte[] data;
+        try {
+            data = Base64.getDecoder().decode(photos.get(i).substring(m.end()));
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+        String ext = m.group(1).equals("jpeg") ? "jpg" : m.group(1);
+        return notion.upload("photo-" + (i + 1) + "." + ext, "image/" + m.group(1), data);
     }
 
     /** slide:3 / figure:2 → 노션 file_upload id. 없는 이미지는 "" */

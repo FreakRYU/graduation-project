@@ -57,7 +57,7 @@ export function Icon({
   );
 }
 
-function Modal({
+export function Modal({
   title,
   sub,
   onClose,

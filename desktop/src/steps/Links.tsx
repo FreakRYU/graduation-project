@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { desktop } from "../bridge";
 import { Ext, Msg, Saved, SecretField } from "../ui";
+import type { Setup } from "../setup";
 import type { StepProps } from "./Basics";
 
 const schools = [{ name: "경희대학교 e-campus", host: "e-campus.khu.ac.kr" }];
@@ -101,12 +102,12 @@ export function Lms({ s, set }: StepProps) {
   );
 }
 
-export function Notion({ s, set }: StepProps) {
+/** 노션 연결 양식. 설정 화면과 노트의 '노션으로 보내기' 창이 함께 쓴다 */
+export function NotionConnect({ button = "연결", onDone }: { button?: string; onDone: (n: NonNullable<Setup["notion"]>) => void }) {
   const [link, setLink] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
-  const n = s.notion;
 
   async function go() {
     setBusy(true);
@@ -115,10 +116,39 @@ export function Notion({ s, set }: StepProps) {
     setBusy(false);
     if (r.ok) {
       setToken("");
-      set({ notion: { title: r.title, last4: r.last4 } });
+      onDone({ title: r.title, last4: r.last4, pageId: r.pageId });
     } else setMsg(r.message);
   }
 
+  return (
+    <>
+      <ol className="guide">
+        <li>
+          <Ext href="https://www.notion.so/profile/integrations">노션 통합 만들기</Ext>에서 새 통합을 만들고 토큰을 복사해요.
+        </li>
+        <li>노트를 넣을 노션 페이지를 열고, 오른쪽 위 <b>…</b> → <b>연결</b>에서 방금 만든 통합을 추가해요.</li>
+        <li>그 페이지의 링크를 복사해서 아래에 붙여 넣어요.</li>
+      </ol>
+      <label className="field">
+        <span>통합 토큰</span>
+        <input type="password" value={token} placeholder="ntn_ 또는 secret_로 시작" autoComplete="off" onChange={(e) => setToken(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>노트를 넣을 페이지 링크</span>
+        <input value={link} placeholder="https://www.notion.so/…" spellCheck={false} onChange={(e) => setLink(e.target.value)} />
+      </label>
+      <div className="actions-row">
+        <button type="button" className="btn btn--dark" disabled={!token.trim() || !link.trim() || busy} onClick={go}>
+          {busy ? <span className="spin" aria-label="확인 중" /> : button}
+        </button>
+      </div>
+      {msg && <Msg ok={false}>{msg}</Msg>}
+    </>
+  );
+}
+
+export function Notion({ s, set }: StepProps) {
+  const n = s.notion;
   return (
     <>
       <div className="panel">
@@ -137,36 +167,13 @@ export function Notion({ s, set }: StepProps) {
             />
           </p>
         ) : (
-          <>
-            <ol className="guide">
-              <li>
-                <Ext href="https://www.notion.so/profile/integrations">노션 통합 만들기</Ext>에서 새 통합을 만들고 토큰을 복사해요.
-              </li>
-              <li>노트를 넣을 노션 페이지를 열고, 오른쪽 위 <b>…</b> → <b>연결</b>에서 방금 만든 통합을 추가해요.</li>
-              <li>그 페이지의 링크를 복사해서 아래에 붙여 넣어요.</li>
-            </ol>
-            <label className="field">
-              <span>통합 토큰</span>
-              <input type="password" value={token} placeholder="ntn_ 또는 secret_로 시작" autoComplete="off" onChange={(e) => setToken(e.target.value)} />
-            </label>
-            <label className="field">
-              <span>노트를 넣을 페이지 링크</span>
-              <input value={link} placeholder="https://www.notion.so/…" spellCheck={false} onChange={(e) => setLink(e.target.value)} />
-            </label>
-            <div className="actions-row">
-              <button type="button" className="btn btn--dark" disabled={!token.trim() || !link.trim() || busy} onClick={go}>
-                {busy ? <span className="spin" aria-label="확인 중" /> : "연결"}
-              </button>
-            </div>
-            {msg && <Msg ok={false}>{msg}</Msg>}
-          </>
+          <NotionConnect onDone={(notion) => set({ notion })} />
         )}
       </div>
       <div className="panel panel--slim">
         <b>velog</b>
         <p className="panel__fine">
-          따로 설정할 게 없어요. 노트 화면의 내보내기 → velog를 누르면 붙여넣기 도우미가 열려요. 강의 슬라이드 그림은 교수님
-          자료라서 공개 글에 올릴 때는 한 번 더 확인해 주세요.
+          따로 설정할 게 없어요. 노트 화면에서 <b>마크다운으로 저장</b>한 글을 velog에 붙여 넣으면 돼요. 그림은 들어가지 않아요.
         </p>
       </div>
     </>

@@ -67,10 +67,12 @@ type Overlay =
 
 export default function Workspace({
   s,
+  update,
   reopen,
   fresh,
 }: {
   s: Setup;
+  update: (patch: Partial<Setup>) => void;
   /** 설정 다시 열기. step 을 주면 그 단계로 */
   reopen: (step?: number) => void;
   /** 방금 설정을 마쳤으면 내려받기 화면부터 */
@@ -227,6 +229,8 @@ export default function Workspace({
             <NoteView
               lecture={noteLecture}
               course={course}
+              setup={s}
+              update={update}
               jump={cite}
               backTo={cite ? "질문으로 돌아가기" : undefined}
               onBack={() => setView(cite ? "ask" : "home")}

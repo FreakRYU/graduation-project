@@ -7,7 +7,9 @@ import { NoteEditor } from "./NoteEdit";
 import { clock, dropHead, html, mediaLabel, mediaOf } from "./noteParts";
 import type { Course } from "./courses";
 import { duration, type Lecture } from "./lectures";
-import { Icon } from "./Home";
+import { Icon, Modal } from "./Home";
+import type { Setup } from "./setup";
+import { NotionConnect } from "./steps/Links";
 
 function Prose({ md }: { md: string }) {
   const out = useMemo(() => html(md), [md]);
@@ -35,7 +37,7 @@ function Media({ s, onZoom }: { s: NoteSection; onZoom: (src: string, alt: strin
     <>
       {runs.map((run, i) =>
         run[0].kind === "slide" ? (
-          <div key={i} className={`nslides${run.length === 1 ? " is-one" : ""}`}>
+          <div key={i} className="nslides">
             {run.map((x) =>
               x.kind === "slide" ? (
                 <button
@@ -91,15 +93,28 @@ function Zoom({ src, alt, onClose }: { src: string; alt: string; onClose: () => 
   );
 }
 
-function Transcript({ id }: { id: string }) {
-  const [lines, setLines] = useState<{ lineNo: number; startSec: number; text: string }[] | null>(null);
+type Line = { lineNo: number; startSec: number; text: string };
+
+/** 받아쓴 글. 샘플 노트에는 없다 */
+function useTranscript(id: string, skip: boolean) {
+  const [lines, setLines] = useState<Line[] | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
+    if (skip) return;
+    let alive = true;
     desktop.getTranscript(id).then((r) => {
+      if (!alive) return;
       if (Array.isArray(r)) setLines(r);
       else setErr(r?.error || "받아쓴 글을 불러오지 못했어요.");
     });
-  }, [id]);
+    return () => {
+      alive = false;
+    };
+  }, [id, skip]);
+  return { lines, err };
+}
+
+function Transcript({ lines, err }: { lines: Line[] | null; err: string }) {
   if (err) return <p className="nview__err">{err}</p>;
   if (!lines) return <p className="nview__wait">받아쓴 글을 불러오는 중…</p>;
   return (
@@ -114,15 +129,89 @@ function Transcript({ id }: { id: string }) {
   );
 }
 
+/**
+ * 넓은 화면에서 노트 오른쪽에 붙는 받아쓴 글. 읽고 있는 섹션의 말을 표시하고 그 자리로 따라간다.
+ * 시각을 누르면 노트에서 그 시각의 섹션으로 간다.
+ */
+function TranscriptSide({
+  lines,
+  err,
+  range,
+  onPick,
+  onHide,
+}: {
+  lines: Line[] | null;
+  err: string;
+  range: [number, number] | null;
+  onPick: (sec: number) => void;
+  onHide: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const list = useRef<HTMLOListElement>(null);
+  const hover = useRef(false);
+  const shown = useMemo(() => {
+    const k = q.trim().toLowerCase();
+    return !lines ? [] : k ? lines.filter((l) => l.text.toLowerCase().includes(k)) : lines;
+  }, [lines, q]);
+  const inRange = (l: Line) => !!range && l.startSec >= range[0] - 0.5 && l.startSec < range[1];
+
+  // 노트를 읽는 대로 따라간다. 사용자가 패널을 보고 있거나 찾는 중이면 그대로 둔다
+  useEffect(() => {
+    if (!range || hover.current || q.trim()) return;
+    const box = list.current;
+    const first = box?.querySelector<HTMLElement>("li.is-now");
+    if (box && first) box.scrollTo({ top: first.offsetTop - box.offsetTop - 8, behavior: "smooth" });
+  }, [range?.[0], q, !!lines]);
+
+  return (
+    <aside className="nside" aria-label="받아쓴 글" onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)}>
+      <header className="nside__head">
+        <h2>받아쓴 글</h2>
+        <button type="button" className="icon-btn" aria-label="받아쓴 글 닫기" title="닫기" onClick={onHide}>
+          <Icon name="close" />
+        </button>
+      </header>
+      <p className="nside__hint">시각을 누르면 노트의 그 부분으로 가요.</p>
+      {lines && (
+        <input className="nside__find" type="search" value={q} placeholder="받아쓴 글에서 찾기" onChange={(e) => setQ(e.target.value)} />
+      )}
+      {err ? (
+        <p className="nside__msg">{err}</p>
+      ) : !lines ? (
+        <p className="nside__msg">불러오는 중…</p>
+      ) : !shown.length ? (
+        <p className="nside__msg">{q.trim() ? "찾는 말이 없어요." : "받아쓴 글이 비어 있어요."}</p>
+      ) : (
+        <ol className="nside__list" ref={list}>
+          {shown.map((l) => (
+            <li key={l.lineNo} className={inRange(l) ? "is-now" : undefined}>
+              <button type="button" onClick={() => onPick(l.startSec)}>
+                <time>{clock(l.startSec)}</time>
+                <span>{l.text}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </aside>
+  );
+}
+
+const SIDE_KEY = "dasi-note-side";
+
 export function NoteView({
   lecture,
   course,
+  setup,
+  update,
   jump,
   backTo,
   onBack,
 }: {
   lecture: Lecture;
   course?: Course;
+  setup: Setup;
+  update: (patch: Partial<Setup>) => void;
   /** 질문의 근거로 열었으면 그 시각(또는 슬라이드 쪽)의 섹션으로 바로 간다 */
   jump?: AskCite | null;
   backTo?: string;
@@ -133,12 +222,19 @@ export function NoteView({
   const [tab, setTab] = useState<"note" | "transcript">("note");
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const [saved, setSaved] = useState<{ path?: string; error?: string } | null>(null);
+  const [notion, setNotion] = useState<{ state: "connect" | "again" | "busy" | "done" | "error"; url?: string; error?: string } | null>(null);
   const [current, setCurrent] = useState("summary");
   const [editing, setEditing] = useState(false);
   const dirty = useRef(false);
   const onDirty = useCallback((v: boolean) => void (dirty.current = v), []);
   const leave = (msg = "고친 내용을 저장하지 않고 나갈까요?") => !editing || !dirty.current || window.confirm(msg);
   const paper = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState(() => localStorage.getItem(SIDE_KEY) !== "off");
+  const showSide = (v: boolean) => {
+    setSide(v);
+    localStorage.setItem(SIDE_KEY, v ? "on" : "off");
+  };
+  const script = useTranscript(lecture.id, !!lecture.sample);
 
   useEffect(() => {
     let alive = true;
@@ -178,6 +274,11 @@ export function NoteView({
     // 노트를 처음 펼칠 때 한 번만. 고치고 저장할 때마다 다시 튀지 않게 한다
   }, [!!note, jump]);
 
+  const now = note?.sections.find((s) => String(s.ord) === current);
+  const goTime = (sec: number) => {
+    const s = note?.sections.find((x) => sec >= x.startSec - 0.5 && sec < x.endSec) ?? note?.sections.at(-1);
+    if (s) go(String(s.ord));
+  };
   const go = (key: string) => {
     setCurrent(key);
     document.getElementById(`n-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -206,6 +307,24 @@ export function NoteView({
     const r = await desktop.saveNoteMd(lecture.id, `${lecture.sessionNo}회차 ${lecture.title}`);
     if (!r.canceled) setSaved(r);
   };
+
+  const sendNotion = async () => {
+    setNotion({ state: "busy" });
+    const r = await desktop.sendNotion(lecture.id);
+    if (r.connect) return setNotion({ state: "connect" });
+    setNotion(r.url ? { state: "done", url: r.url } : { state: "error", error: r.error || "노션으로 보내지 못했어요." });
+  };
+  const askNotion = () => {
+    if (!setup.notion?.pageId) setNotion({ state: "connect" });
+    else if (lecture.notion) setNotion({ state: "again" });
+    else sendNotion();
+  };
+  const sentUrl = notion?.url ?? lecture.notion?.url;
+  const openNotion = sentUrl && (
+    <button type="button" className="btn--text" onClick={() => desktop.openUrl(sentUrl)}>
+      노션에서 열기
+    </button>
+  );
 
   return (
     <div className="nview">
@@ -256,9 +375,19 @@ export function NoteView({
               >
                 고치기
               </button>
+              {!lecture.sample && !side && tab === "note" && (
+                <button type="button" className="btn btn--line only-wide" onClick={() => showSide(true)}>
+                  받아쓴 글 옆에 보기
+                </button>
+              )}
               <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
                 <Icon name="file" /> 마크다운으로 저장
               </button>
+              {!lecture.sample && (
+                <button type="button" className="btn btn--line" onClick={askNotion} disabled={!note || notion?.state === "busy"}>
+                  노션으로 보내기
+                </button>
+              )}
             </>
           )}
         </div>
@@ -278,16 +407,83 @@ export function NoteView({
         </p>
       )}
 
+      {notion?.state === "busy" ? (
+        <p className="nview__saved" role="status">
+          노션으로 보내는 중이에요. 슬라이드가 많으면 몇 분 걸려요.
+        </p>
+      ) : notion?.state === "error" ? (
+        <p className="nview__saved is-err" role="alert">
+          {notion.error}{" "}
+          <button type="button" className="btn--text" onClick={() => setNotion({ state: "connect" })}>
+            연결 확인
+          </button>
+        </p>
+      ) : openNotion ? (
+        <p className="nview__saved" role="status">
+          {notion?.state === "done" ? "노션에 보냈어요" : `${new Date(lecture.notion!.at).toLocaleDateString("ko-KR")}에 노션으로 보냈어요`} · {openNotion}
+        </p>
+      ) : null}
+      {notion?.state === "again" && (
+        <Modal title="노션으로 다시 보낼까요?" sub="전에 보낸 페이지는 그대로 두고 새 페이지를 하나 더 만들어요." onClose={() => setNotion(null)}>
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setNotion(null)}>
+              취소
+            </button>
+            <button type="button" className="btn btn--dark" onClick={sendNotion}>
+              새 페이지로 보내기
+            </button>
+          </div>
+        </Modal>
+      )}
+      {notion?.state === "connect" && (
+        <Modal
+          title={setup.notion?.pageId ? "노션 연결" : "노션 연결하기"}
+          sub={setup.notion?.pageId ? undefined : "한 번만 연결하면 다음부터는 바로 보내요."}
+          onClose={() => setNotion(null)}
+        >
+          {setup.notion?.pageId ? (
+            <>
+              <p>
+                노트를 넣을 페이지: <b>{setup.notion.title}</b>
+              </p>
+              <div className="form__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={async () => {
+                    await desktop.removeSecret("export.notion");
+                    update({ notion: undefined });
+                  }}
+                >
+                  연결 끊기
+                </button>
+                <button type="button" className="btn btn--dark" onClick={sendNotion}>
+                  다시 보내기
+                </button>
+              </div>
+            </>
+          ) : (
+            <NotionConnect
+              button="연결하고 보내기"
+              onDone={(n) => {
+                update({ notion: n });
+                sendNotion();
+              }}
+            />
+          )}
+        </Modal>
+      )}
+
       {err ? (
         <p className="nview__err">{err}</p>
       ) : !note ? (
         <p className="nview__wait">노트를 불러오는 중…</p>
       ) : tab === "transcript" ? (
         <div className="npaper npaper--plain">
-          <Transcript id={lecture.id} />
+          <Transcript lines={script.lines} err={script.err} />
         </div>
       ) : (
-        <div className="nlayout">
+        <div className={`nlayout${!lecture.sample && !editing && side ? " has-side" : ""}`}>
           <nav className="ntoc" aria-label="노트 목차">
             <button type="button" className={current === "summary" ? "is-now" : undefined} onClick={() => go("summary")}>
               <span>요약</span>
@@ -327,6 +523,15 @@ export function NoteView({
               </section>
             ))}
           </div>
+          )}
+          {!lecture.sample && !editing && side && (
+            <TranscriptSide
+              lines={script.lines}
+              err={script.err}
+              range={now ? [now.startSec, now.endSec] : null}
+              onPick={goTime}
+              onHide={() => showSide(false)}
+            />
           )}
         </div>
       )}

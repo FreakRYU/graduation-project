@@ -122,6 +122,8 @@ export type Desktop = {
   getNote: (id: string) => Promise<Note | Failed>;
   getTranscript: (id: string) => Promise<{ lineNo: number; startSec: number; endSec: number; text: string }[] | Failed>;
   saveNoteMd: (id: string, name: string) => Promise<{ path?: string; canceled?: boolean; error?: string }>;
+  /** 노트를 노션 페이지로 보낸다. connect 면 노션을 먼저 연결해야 한다 */
+  sendNotion: (id: string) => Promise<{ url?: string; images?: number; error?: string; connect?: boolean }>;
   saveNoteEdit: (id: string, note: Note) => Promise<{ ok?: boolean; error?: string }>;
   resetNoteEdit: (id: string) => Promise<{ ok?: boolean; error?: string }>;
   getAsks: (courseId: string) => Promise<Asks>;
@@ -420,6 +422,10 @@ const preview: Desktop = {
   },
   async saveNoteMd() {
     return { canceled: true };
+  },
+  async sendNotion() {
+    await wait(1500);
+    return { url: "https://www.notion.so/preview", images: 4 };
   },
   async saveNoteEdit() {
     return { ok: true };

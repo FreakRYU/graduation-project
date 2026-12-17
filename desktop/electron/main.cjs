@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
 const { Downloader } = require("./downloads.cjs");
 const { Services } = require("./services.cjs");
-const { Processor, friendly } = require("./processor.cjs");
+const { Processor, friendly, notionError } = require("./processor.cjs");
 const { fetchQuota } = require("./quota.cjs");
 const { addSample, sampleNote, sampleMarkdown } = require("./sample.cjs");
 
@@ -77,7 +77,7 @@ function fail(message) {
 
 function commonFailure(r, what) {
   if (r.status === 0) return fail("인터넷 연결을 확인해 주세요. 응답이 오지 않았어요.");
-  if (r.status === 401 || r.status === 403) return fail(`${what}가 맞지 않아요. 복사할 때 앞뒤가 빠지지 않았는지 확인해 주세요.`);
+  if (r.status === 401 || r.status === 403) return fail(`${what}${what.endsWith("키") ? "가" : "이"} 맞지 않아요. 복사할 때 앞뒤가 빠지지 않았는지 확인해 주세요.`);
   return fail(`확인하지 못했어요 (응답 ${r.status}). 잠시 뒤 다시 해 주세요.`);
 }
 
@@ -157,6 +157,8 @@ async function verifyCanvas(input, token) {
 }
 
 // ---------- 노션 ----------
+// 개발 중에는 가짜 노션으로 시험할 수 있다(엔진도 같은 환경 변수를 본다)
+const NOTION_API = (!app.isPackaged && process.env.NOTION_API) || "https://api.notion.com/v1";
 function notionPageId(link) {
   const m = String(link || "").replace(/-/g, "").match(/([0-9a-f]{32})(?:[?#]|$)/i);
   return m ? m[1] : "";
@@ -174,14 +176,17 @@ async function verifyNotion(token, link) {
   if (token.length < 10) return fail("통합 토큰이 너무 짧아요. 전체를 복사해 붙여 넣어 주세요.");
   if (!id) return fail("페이지 링크에서 페이지를 찾지 못했어요. 노션에서 '링크 복사'한 주소를 그대로 붙여 넣어 주세요.");
   const headers = { headers: { Authorization: `Bearer ${token}`, "Notion-Version": "2022-06-28" } };
-  const me = await call("https://api.notion.com/v1/users/me", headers);
+  const me = await call(`${NOTION_API}/users/me`, headers);
   if (me.status !== 200) return commonFailure(me, "통합 토큰");
-  const page = await call(`https://api.notion.com/v1/pages/${id}`, headers);
+  const page = await call(`${NOTION_API}/pages/${id}`, headers);
   if (page.status === 404)
     return fail("토큰은 맞는데 그 페이지에 통합이 초대되지 않았어요. 페이지 오른쪽 위 … → 연결에서 통합을 추가해 주세요.");
   if (page.status !== 200) return commonFailure(page, "통합 토큰");
   const last4 = await saveSecret("export.notion", token);
-  return { ok: true, last4, pageId: id, title: notionTitle(page.body) || "제목 없는 페이지" };
+  const title = notionTitle(page.body) || "제목 없는 페이지";
+  // 연결하자마자 노트를 보내도 읽을 수 있게 여기서 먼저 저장한다
+  await writeJson("setup.json", { ...(await readJson("setup.json", {})), notion: { title, last4, pageId: id } });
+  return { ok: true, last4, pageId: id, title };
 }
 
 // ---------- PC 사양 ----------
@@ -724,6 +729,56 @@ ipcMain.handle("note:saveMd", async (e, id, name) => {
     return { path: r.filePath };
   } catch (err) {
     return { error: String(err?.message || err) };
+  }
+});
+// ---------- 노션으로 보내기 ----------
+/** 고친 노트 → 노션으로 보낼 글. 그림은 놓은 순서대로 slide:쪽, figure:구간, photo:순번 으로 가리킨다 */
+function editedForNotion(n) {
+  const photos = [];
+  const body = (md) => String(md || "").replace(/^\s*#{1,3} [^\n]*\n+/, "").trim();
+  const alt = (s) => String(s || "").replace(/[[\]\\\n]/g, " ").trim();
+  const out = [];
+  if (n.summaryMd?.trim()) out.push("## 전체 요약", body(n.summaryMd));
+  for (const s of n.sections) {
+    out.push(`## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${String(s.title || "").replace(/\n/g, " ")}`);
+    const media = s.media ?? [
+      ...(s.slides || []).map((x) => ({ kind: "slide", page: x.page, startSec: x.startSec })),
+      ...(s.figureUrl ? [{ kind: "figure", url: s.figureUrl }] : []),
+    ];
+    for (const m of media) {
+      const ord = m.kind === "figure" && /\/figures\/(\d+)\.svg/.exec(m.url || "")?.[1];
+      if (m.kind === "slide") out.push(`![${m.page}쪽 · ${mmss(m.startSec)}](slide:${m.page})`);
+      else if (ord) out.push(`![도식](figure:${ord})`);
+      else if (m.kind === "photo") out.push(`![${alt(m.name)}](photo:${photos.push(String(m.url)) - 1})`);
+    }
+    out.push(body(s.markdown));
+  }
+  return { markdown: out.filter(Boolean).join("\n\n"), photos };
+}
+const toNotionNow = new Set(); // 보내는 중인 강의. 두 번 눌러 같은 페이지가 둘 생기지 않게
+ipcMain.handle("note:notion", async (_e, id) => {
+  id = String(id);
+  if (toNotionNow.has(id)) return { error: "이 노트를 노션으로 보내는 중이에요. 끝나면 링크가 나와요." };
+  toNotionNow.add(id);
+  try {
+    const l = (await readJson("lectures.json", [])).find((x) => x.id === id);
+    if (!l || l.sample) return { error: "이 노트는 노션으로 보낼 수 없어요." };
+    const conn = (await readJson("setup.json", {})).notion;
+    const token = await loadSecret("export.notion").catch(() => "");
+    if (!conn?.pageId || !token) return { error: "노션을 먼저 연결해 주세요.", connect: true };
+    const course = (await readJson("courses.json", [])).find((c) => c.id === l.courseId);
+    const ed = await editedNote(id);
+    return await getProcessor().toNotion(id, {
+      token,
+      pageId: conn.pageId,
+      title: `${course ? `${course.name} · ` : ""}${l.sessionNo}회차 ${l.title}`,
+      edited: ed ? editedForNotion(ed) : undefined,
+    });
+  } catch (e) {
+    console.error("[dasi] notion", e?.status, e?.message);
+    return { error: notionError(e) };
+  } finally {
+    toNotionNow.delete(id);
   }
 });
 ipcMain.handle("note:reveal", (_e, p) => {

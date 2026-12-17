@@ -1,6 +1,7 @@
 package kr.ac.khu.lecturenote.export;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import kr.ac.khu.lecturenote.common.CurrentUser;
 import kr.ac.khu.lecturenote.integration.IntegrationService;
 import kr.ac.khu.lecturenote.integration.IntegrationService.Kind;
@@ -21,8 +22,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class ExportController {
 
-    /** parentPage 를 비우면 연동할 때 정한 상위 페이지에 만든다 */
-    public record NotionExportRequest(String parentPage, Boolean slides, Boolean figures) {
+    /**
+     * parentPage 를 비우면 연동할 때 정한 상위 페이지에 만든다.
+     * token: 토큰을 서버에 맡기지 않고 요청마다 보내는 쪽(데스크톱 앱)이 쓴다. 이때 parentPage 가 꼭 있어야 한다.
+     * markdown: 사용자가 고친 노트. 그림은 slide:쪽, figure:구간, photo:순번(photos 의 data URL) 으로 가리킨다.
+     */
+    public record NotionExportRequest(String parentPage, Boolean slides, Boolean figures, String token, String title,
+                                      String markdown, List<String> photos) {
     }
 
     private final NoteExporter exporter;
@@ -62,10 +68,20 @@ public class ExportController {
                                             @RequestBody(required = false) NotionExportRequest req) {
         long userId = CurrentUser.id(jwt);
         access.getOwned(lectureId, userId);
-        IntegrationService.Connection c = integrations.require(userId, Kind.notion);
-        NotionExportRequest r = req == null ? new NotionExportRequest(null, null, null) : req;
-        String parent = r.parentPage() == null || r.parentPage().isBlank() ? c.target() : NotionClient.pageId(r.parentPage());
-        return exporter.toNotion(lectureId, c.token(), parent,
-                new NoteExporter.Options(r.slides() == null || r.slides(), r.figures() == null || r.figures(), true));
+        NotionExportRequest r = req == null ? new NotionExportRequest(null, null, null, null, null, null, null) : req;
+        boolean ownToken = r.token() != null && !r.token().isBlank();
+        String token;
+        String parent;
+        if (ownToken) {
+            token = r.token().strip();
+            parent = NotionClient.pageId(r.parentPage());
+        } else {
+            IntegrationService.Connection c = integrations.require(userId, Kind.notion);
+            token = c.token();
+            parent = r.parentPage() == null || r.parentPage().isBlank() ? c.target() : NotionClient.pageId(r.parentPage());
+        }
+        return exporter.toNotion(lectureId, token, parent,
+                new NoteExporter.Options(r.slides() == null || r.slides(), r.figures() == null || r.figures(), true),
+                new NoteExporter.Edited(r.title(), r.markdown(), r.photos()));
     }
 }

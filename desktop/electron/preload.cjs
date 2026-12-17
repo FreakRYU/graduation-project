@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld("desktop", {
   getNote: (id) => ipcRenderer.invoke("note:get", id),
   getTranscript: (id) => ipcRenderer.invoke("note:transcript", id),
   saveNoteMd: (id, name) => ipcRenderer.invoke("note:saveMd", id, name),
+  sendNotion: (id) => ipcRenderer.invoke("note:notion", id),
   saveNoteEdit: (id, note) => ipcRenderer.invoke("note:saveEdit", id, note),
   getAsks: (courseId) => ipcRenderer.invoke("asks:get", courseId),
   ask: (courseId, question) => ipcRenderer.invoke("course:ask", courseId, question),

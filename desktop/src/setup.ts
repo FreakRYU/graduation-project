@@ -16,7 +16,8 @@ export type Setup = {
   };
   stt: { mode?: SttMode; search: "local" | "api" };
   lms?: { base: string; user: string; last4: string; courses: { id: string; name: string }[]; picked: string[] };
-  notion?: { title: string; last4: string };
+  /** pageId 는 노트 화면의 노션 보내기가 생긴 뒤 연결한 것에만 있다(없으면 다시 연결한다) */
+  notion?: { title: string; last4: string; pageId?: string };
   finished?: boolean;
 };
 

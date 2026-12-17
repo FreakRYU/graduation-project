@@ -1,5 +1,6 @@
 package kr.ac.khu.lecturenote.export;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -10,7 +11,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -36,8 +37,9 @@ public class NotionClient {
     }
 
     public static NotionClient create(String apiBase, String token) {
-        SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
-        rf.setConnectTimeout(Duration.ofSeconds(10));
+        // HttpURLConnection(SimpleClientHttpRequestFactory) 은 PATCH 를 보내지 못해 블록을 이어 붙일 수 없다
+        JdkClientHttpRequestFactory rf = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).build());
         rf.setReadTimeout(Duration.ofMinutes(1));
         return new NotionClient(RestClient.builder().requestFactory(rf), apiBase, token);
     }
@@ -92,6 +94,16 @@ public class NotionClient {
     public void append(String blockId, List<Map<String, Object>> children) {
         call(() -> http.patch().uri("/blocks/{id}/children", blockId).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("children", children)).retrieve().body(MAP));
+    }
+
+    /** 우리가 만들다 만 페이지를 휴지통으로. 실패해도 원래 오류를 가리지 않게 넘어간다 */
+    public void trash(String pageId) {
+        try {
+            call(() -> http.patch().uri("/pages/{id}", pageId).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("archived", true)).retrieve().body(MAP));
+        } catch (ApiException ignored) {
+            // 남은 페이지는 사용자가 지울 수 있다
+        }
     }
 
     /** 파일 올리기 (File Upload API, 20MB 이하 단일 전송). 이미지 블록에 쓸 file_upload id 를 돌려준다 */

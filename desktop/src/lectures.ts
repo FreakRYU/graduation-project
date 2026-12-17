@@ -28,6 +28,8 @@ export type Lecture = {
   sample?: boolean;
   /** 질문에 쓰는 색인을 만든 검색 모델과 고친 시각 */
   index?: string;
+  /** 마지막으로 노션에 보낸 페이지 */
+  notion?: { url: string; at: string };
   createdAt: string;
 };
 

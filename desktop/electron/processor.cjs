@@ -292,6 +292,19 @@ class Processor extends EventEmitter {
     return this.api("GET", `/api/lectures/${l.server.lectureId}/export/markdown?target=markdown&slides=false&figures=false`);
   }
 
+  // ---------- 노션 ----------
+  /**
+   * 노트를 노션 페이지로 보낸다. 그림은 서버가 노션에 직접 올린다.
+   * @param {{ token: string, pageId: string, title: string, edited?: { markdown: string, photos: string[] } }} p
+   */
+  async toNotion(id, { token, pageId, title, edited }) {
+    const l = (await this.o.store.lectures()).find((x) => x.id === id);
+    if (!l?.server?.lectureId) throw new ApiError(404, "이 강의의 노트를 엔진에서 찾지 못했어요.");
+    const r = await this.api("POST", `/api/lectures/${l.server.lectureId}/export/notion`, { token, parentPage: pageId, title, ...edited });
+    await this.patch(id, { notion: { url: r.url, at: new Date().toISOString() } });
+    return { url: r.url, images: r.images };
+  }
+
   // ---------- 과목 전체에 질문 ----------
   /** 색인이 어떤 검색 모델과 어떤 글로 만든 것인지. 지금 값과 다르면 질문하기 전에 다시 만든다 */
   indexKey(edited) {
@@ -383,4 +396,17 @@ function friendly(e) {
   return m.slice(0, 300) || "처리하다가 멈췄어요.";
 }
 
-module.exports = { Processor, friendly };
+/** 노션으로 보내다 난 오류를 사용자가 고칠 수 있는 말로 */
+function notionError(e) {
+  const m = String(e?.message ?? e ?? "");
+  if (/Notion rejected the token/.test(m)) return "노션이 토큰을 받아 주지 않아요. 연결을 끊고 새 토큰으로 다시 연결해 주세요.";
+  if (/Notion page not found/.test(m)) return "노션에서 그 페이지를 찾지 못했어요. 페이지를 지웠거나 통합 연결이 풀렸는지 확인해 주세요.";
+  if (/Notion is unreachable/.test(m)) return "노션에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.";
+  const n = m.match(/Notion error (\d+)/);
+  if (n?.[1] === "429") return "노션이 잠시 바빠요. 1분쯤 뒤에 다시 해 주세요.";
+  if (n?.[1] === "403") return "통합에 글을 넣을 권한이 없어요. 노션 통합 설정에서 '콘텐츠 입력'을 켜 주세요.";
+  if (n) return `노션이 노트를 받지 못했어요 (${n[1]}). 잠시 뒤 다시 해 주세요.`;
+  return friendly(e);
+}
+
+module.exports = { Processor, friendly, notionError };
