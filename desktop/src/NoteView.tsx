@@ -1070,7 +1070,9 @@ export function NoteView({
               range={now ? [now.startSec, now.endSec] : null}
               onPick={(sec) => {
                 if (pickHead) {
+                  // 시각을 고르는 중: 칸에 넣고, 그 자리부터 들려준다 (노트는 움직이지 않는다)
                   setPickFill({ sec, n: Date.now() });
+                  if (hasAudio) play(sec);
                   return;
                 }
                 goTime(sec);
