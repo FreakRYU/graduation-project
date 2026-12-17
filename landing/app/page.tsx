@@ -7,6 +7,7 @@ import ScrollFx from "@/components/ScrollFx";
 import SecBg from "@/components/SecBg";
 import Shot from "@/components/Shot";
 import Transcribe from "@/components/Transcribe";
+import Version from "@/components/Version";
 import { site } from "@/lib/site";
 
 function GitHubIcon() {
@@ -89,7 +90,7 @@ export default function Page() {
           <div className="wrap hero__in">
             <div className="hero__text">
               <p className="hero__series">
-                다시노트 · 무료 강의 노트 앱 <span>Windows · v{site.version}</span>
+                다시노트 · 무료 강의 노트 앱 <span>Windows · <Version /></span>
               </p>
               <h1>수업을 다시 생생하게 들려주는, 시간대별 강의 노트</h1>
               <p className="hero__lede">
