@@ -706,6 +706,14 @@ export function NoteView({
   const asks = useNoteAsks(lecture.id);
   const [askOpen, setAskOpen] = useState(false);
   const [chat, setChat] = useState(false);
+  // 챗봇 전체 화면 (과목 전체에 질문 화면처럼)
+  const [chatFull, setChatFull] = useState(false);
+  useEffect(() => {
+    if (!chatFull) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setChatFull(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [chatFull]);
   const [askErr, setAskErr] = useState("");
   const sendAsk = (q: string) => {
     setAskErr("");
@@ -922,19 +930,42 @@ export function NoteView({
     <Player id={lecture.id} audio={audio} total={lecture.audio.seconds} onTime={setPlaySec} docked={playerInSide} />
   ) : null;
   const switcher = canAsk && playerInSide ? <SideSwitch chat={chat} onChange={setChat} /> : undefined;
+  const citeGo = (c: AskCite) => {
+    if (c.startSec == null) return;
+    goTime(c.startSec);
+    if (hasAudio) play(c.startSec);
+  };
+  const chatFullView =
+    canAsk && chatFull
+      ? createPortal(
+          <div className="nchat-full" role="dialog" aria-modal="true" aria-label="노트에 질문">
+            <ChatSide
+              full
+              onFull={() => setChatFull(false)}
+              asks={asks}
+              err={askErr}
+              onSend={sendAsk}
+              onBack={() => setChatFull(false)}
+              onClear={() => void desktop.clearAsks(askKey(lecture.id))}
+              onCite={(c) => {
+                setChatFull(false);
+                citeGo(c);
+              }}
+            />
+          </div>,
+          document.body,
+        )
+      : null;
   const chatSide = (
     <ChatSide
+      onFull={() => setChatFull(true)}
       switcher={wide ? switcher : undefined}
       asks={asks}
       err={askErr}
       onSend={sendAsk}
       onBack={() => setChat(false)}
       onClear={() => void desktop.clearAsks(askKey(lecture.id))}
-      onCite={(c) => {
-        if (c.startSec == null) return;
-        goTime(c.startSec);
-        if (hasAudio) play(c.startSec);
-      }}
+      onCite={citeGo}
     />
   );
 
@@ -1208,7 +1239,8 @@ export function NoteView({
         </div>
       )}
       {!playerInSide && player}
-      {canAsk && chat && !(wide && side) && <div className="nchat-pop">{chatSide}</div>}
+      {canAsk && chat && !(wide && side) && !chatFull && <div className="nchat-pop">{chatSide}</div>}
+      {chatFullView}
       {zoom && <Zoom src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}
       {pickHead && note && (() => {
         const s = note.sections.find((x) => x.ord === pickHead.ord);

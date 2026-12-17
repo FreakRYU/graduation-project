@@ -39,7 +39,9 @@ export function Icon({
     | "trash"
     | "play"
     | "pause"
-    | "copy";
+    | "copy"
+    | "expand"
+    | "shrink";
 }) {
   const d = {
     plus: "M10 4v12M4 10h12",
@@ -55,6 +57,8 @@ export function Icon({
     play: "M7 4.5v11l8.5-5.5Z",
     pause: "M7.5 5v10M12.5 5v10",
     copy: "M7 7h9v9H7ZM4 13V4h9",
+    expand: "M12 4h4v4M16 4l-5 5M8 16H4v-4M4 16l5-5",
+    shrink: "M15 9h-4V5M11 9l5-5M5 11h4v4M9 11l-5 5",
   }[name];
   return (
     <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">

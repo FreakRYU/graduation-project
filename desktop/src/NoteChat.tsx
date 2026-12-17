@@ -24,6 +24,8 @@ export function useNoteAsks(lectureId: string) {
   return asks;
 }
 
+const IDEAS = ["교수님이 특히 강조한 부분이 뭐야?", "시험에 나올 만한 내용을 정리해 줘", "이 강의 핵심을 세 줄로 요약해 줘"];
+
 /** 오른쪽 칸 머리의 스위치: 받아쓴 글 ⇄ 챗봇. 두 면 모두에 같은 모양으로 있어 뒤집혀도 자리가 같다 */
 export function SideSwitch({ chat, onChange }: { chat: boolean; onChange: (chat: boolean) => void }) {
   return (
@@ -321,8 +323,12 @@ function Answer({ a, onCite }: { a: Ask; onCite: (c: AskCite) => void }) {
 }
 
 /** 오른쪽 칸 뒷면: 이 노트와 나눈 대화 */
-export function ChatSide({ asks, err, onSend, onBack, onCite, onClear, switcher }: {
+export function ChatSide({ asks, err, onSend, onBack, onCite, onClear, switcher, full, onFull }: {
   asks: Asks;
+  /** 전체 화면으로 펼친 모양 */
+  full?: boolean;
+  /** 펼치기 ⇄ 접기 */
+  onFull?: () => void;
   switcher?: ReactNode;
   err?: string;
   onSend: (q: string) => void;
@@ -344,25 +350,49 @@ export function ChatSide({ asks, err, onSend, onBack, onCite, onClear, switcher 
     setQ("");
   };
   return (
-    <aside className="nchat" aria-label="노트에 질문">
+    <aside className={`nchat${full ? " nchat--full" : ""}`} aria-label="노트에 질문">
       <header className="nchat__head">
-        <h2>노트에 질문</h2>
+        {full ? <h1>노트에 질문</h1> : <h2>노트에 질문</h2>}
         <div>
           {asks.list.length > 0 && (
             <button type="button" className="btn--text" onClick={onClear}>
               대화 지우기
             </button>
           )}
-          {switcher ?? (
-            <button type="button" className="btn btn--line nchat__back" onClick={onBack} title="받아쓴 글로 뒤집기">
-              받아쓴 글
+          {!full &&
+            (switcher ?? (
+              <button type="button" className="btn btn--line nchat__back" onClick={onBack} title="받아쓴 글로 뒤집기">
+                받아쓴 글
+              </button>
+            ))}
+          {onFull && (
+            <button
+              type="button"
+              className={full ? "btn btn--line nchat__fullbtn" : "icon-btn nchat__fullbtn"}
+              onClick={onFull}
+              title={full ? "노트 옆으로 접기 (Esc)" : "전체 화면으로 펼치기"}
+              aria-label={full ? "노트 옆으로 접기" : "전체 화면으로 펼치기"}
+            >
+              <Icon name={full ? "shrink" : "expand"} />
+              {full && "노트로 돌아가기"}
             </button>
           )}
         </div>
       </header>
       <p className="nside__hint">이 노트 안에서만 찾아 답해요. 시각을 누르면 노트의 그 부분으로 가서 들려줘요.</p>
       <ol className="nchat__list" ref={list}>
-        {!asks.list.length && !asks.pending && <li className="nchat__empty">아직 물은 것이 없어요.</li>}
+        {!asks.list.length && !asks.pending && (
+          <li className="nchat__empty">
+            <p>이렇게 물어볼 수 있어요</p>
+            <div className="nchat__ideas">
+              {IDEAS.map((t) => (
+                <button key={t} type="button" disabled={busy} onClick={() => onSend(t)}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          </li>
+        )}
         {asks.list.map((a) => (
           <li key={a.id}>
             <p className="nchat__q">{a.q}</p>
@@ -405,7 +435,7 @@ export function ChatSide({ asks, err, onSend, onBack, onCite, onClear, switcher 
           send();
         }}
       >
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={busy ? "답을 찾는 중이에요…" : "이어서 물어보기"} aria-label="이어서 물어보기" maxLength={2000} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={busy ? "답을 찾는 중이에요…" : asks.list.length ? "이어서 물어보기" : "이 노트에 대해 물어보세요"} aria-label="이어서 물어보기" maxLength={2000} />
         <button type="submit" className="btn btn--main" disabled={!q.trim() || busy}>
           보내기
         </button>
