@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { ModelStack } from "./AiBits";
 import { desktop, type AskCite, type Note, type NoteMedia, type NoteSection } from "./bridge";
 import { NoteEditor } from "./NoteEdit";
-import { clock, dropHead, html, mediaLabel, mediaOf } from "./noteParts";
+import { clock, dropHead, html, mediaLabel, mediaOf, piecesOf } from "./noteParts";
 import type { Course } from "./courses";
 import { duration, type Lecture } from "./lectures";
 import { Icon, Modal } from "./Home";
@@ -24,9 +24,8 @@ function Prose({ md }: { md: string }) {
   return <div className="prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: out }} />;
 }
 
-/** 이어진 슬라이드는 격자로, 그림·사진은 한 장씩 크게 */
-function Media({ s, onZoom }: { s: NoteSection; onZoom: (src: string, alt: string) => void }) {
-  const items = mediaOf(s);
+/** 슬라이드·그림·사진. 한 장씩 노트 폭에 꽉 차게 */
+function Media({ items, title, onZoom }: { items: NoteMedia[]; title: string; onZoom: (src: string, alt: string) => void }) {
   const runs: NoteMedia[][] = [];
   for (const m of items) {
     const last = runs.at(-1);
@@ -60,10 +59,10 @@ function Media({ s, onZoom }: { s: NoteSection; onZoom: (src: string, alt: strin
             key={i}
             type="button"
             className="nfig"
-            onClick={() => onZoom(run[0].url, mediaLabel(run[0], s.title))}
-            aria-label={`${mediaLabel(run[0], s.title)} 크게 보기`}
+            onClick={() => onZoom(run[0].url, mediaLabel(run[0], title))}
+            aria-label={`${mediaLabel(run[0], title)} 크게 보기`}
           >
-            <img src={run[0].url} alt={mediaLabel(run[0], s.title)} loading="lazy" />
+            <img src={run[0].url} alt={mediaLabel(run[0], title)} loading="lazy" />
           </button>
         ),
       )}
@@ -139,12 +138,15 @@ function TranscriptSide({
   range,
   onPick,
   onHide,
+  playSec,
 }: {
   lines: Line[] | null;
   err: string;
   range: [number, number] | null;
   onPick: (sec: number) => void;
   onHide: () => void;
+  /** 녹음을 듣는 중이면 지금 시각. 그 말을 표시하고 따라간다 */
+  playSec: number | null;
 }) {
   const [q, setQ] = useState("");
   const list = useRef<HTMLOListElement>(null);
@@ -154,10 +156,22 @@ function TranscriptSide({
     return !lines ? [] : k ? lines.filter((l) => l.text.toLowerCase().includes(k)) : lines;
   }, [lines, q]);
   const inRange = (l: Line) => !!range && l.startSec >= range[0] - 0.5 && l.startSec < range[1];
+  const saying = useMemo(() => {
+    if (playSec === null || !lines?.length) return -1;
+    let k = -1;
+    for (const l of lines) if (l.startSec <= playSec + 0.2) k = l.lineNo;
+    return k;
+  }, [playSec, lines]);
+  useEffect(() => {
+    if (saying < 0 || hover.current || q.trim()) return;
+    const box = list.current;
+    const el = box?.querySelector<HTMLElement>("li.is-say");
+    if (box && el) box.scrollTo({ top: el.offsetTop - box.offsetTop - box.clientHeight / 3, behavior: "smooth" });
+  }, [saying, q]);
 
   // 노트를 읽는 대로 따라간다. 사용자가 패널을 보고 있거나 찾는 중이면 그대로 둔다
   useEffect(() => {
-    if (!range || hover.current || q.trim()) return;
+    if (!range || hover.current || q.trim() || playSec !== null) return;
     const box = list.current;
     const first = box?.querySelector<HTMLElement>("li.is-now");
     if (box && first) box.scrollTo({ top: first.offsetTop - box.offsetTop - 8, behavior: "smooth" });
@@ -184,7 +198,7 @@ function TranscriptSide({
       ) : (
         <ol className="nside__list" ref={list}>
           {shown.map((l) => (
-            <li key={l.lineNo} className={inRange(l) ? "is-now" : undefined}>
+            <li key={l.lineNo} className={[inRange(l) ? "is-now" : "", l.lineNo === saying ? "is-say" : ""].join(" ").trim() || undefined}>
               <button type="button" onClick={() => onPick(l.startSec)}>
                 <time>{clock(l.startSec)}</time>
                 <span>{l.text}</span>
@@ -194,6 +208,118 @@ function TranscriptSide({
         </ol>
       )}
     </aside>
+  );
+}
+
+const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
+
+/** 녹음 듣기. 노트 아래에 붙어 있고, 섹션 시각이나 받아쓴 글을 누르면 그 자리부터 들려준다 */
+function Player({
+  id,
+  audio,
+  total,
+  onTime,
+}: {
+  id: string;
+  audio: React.RefObject<HTMLAudioElement | null>;
+  total?: number;
+  onTime: (sec: number | null) => void;
+}) {
+  const [t, setT] = useState(0);
+  const [dur, setDur] = useState(total ?? 0);
+  const [on, setOn] = useState(false);
+  const [rate, setRate] = useState(() => Number(localStorage.getItem("dasi-rate")) || 1);
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    if (audio.current) audio.current.playbackRate = rate;
+    localStorage.setItem("dasi-rate", String(rate));
+  }, [rate, audio]);
+  useEffect(() => () => onTime(null), [onTime]);
+  const a = () => audio.current;
+  const toggle = () => {
+    const el = a();
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => setBad(true));
+    else el.pause();
+  };
+  const skip = (by: number) => {
+    const el = a();
+    if (el) el.currentTime = Math.max(0, Math.min(dur || el.duration || 0, el.currentTime + by));
+  };
+  // 스페이스로 재생·멈춤 (글을 고치거나 입력하는 중이 아닐 때)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.code !== "Space" || el.closest("input, textarea, [contenteditable=true], button, select")) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  return (
+    <div className="nplay" role="region" aria-label="녹음 듣기">
+      <audio
+        ref={audio}
+        src={`dasi-audio://lecture/${encodeURIComponent(id)}`}
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d)) setDur(d);
+          e.currentTarget.playbackRate = rate;
+        }}
+        onTimeUpdate={(e) => {
+          setT(e.currentTarget.currentTime);
+          if (!e.currentTarget.paused) onTime(e.currentTarget.currentTime);
+        }}
+        onPlay={(e) => (setOn(true), onTime(e.currentTarget.currentTime))}
+        onPause={() => setOn(false)}
+        onError={() => setBad(true)}
+      />
+      {bad ? (
+        <p className="nplay__bad">이 강의의 녹음을 찾지 못해 들을 수 없어요.</p>
+      ) : (
+        <>
+          <button type="button" className="nplay__main" onClick={toggle} aria-label={on ? "멈추기" : "재생"} title={on ? "멈추기 (Space)" : "재생 (Space)"}>
+            <Icon name={on ? "pause" : "play"} />
+          </button>
+          <button type="button" className="nplay__skip" onClick={() => skip(-10)} aria-label="10초 뒤로">
+            −10초
+          </button>
+          <button type="button" className="nplay__skip" onClick={() => skip(10)} aria-label="10초 앞으로">
+            +10초
+          </button>
+          <time className="nplay__t">{clock(t)}</time>
+          <input
+            className="nplay__bar"
+            type="range"
+            min={0}
+            max={Math.max(1, Math.round(dur))}
+            step={1}
+            value={Math.round(t)}
+            aria-label="재생 위치"
+            aria-valuetext={clock(t)}
+            style={{ ["--p" as string]: `${dur ? (t / dur) * 100 : 0}%` }}
+            onChange={(e) => {
+              const el = a();
+              const v = Number(e.target.value);
+              setT(v);
+              if (el) el.currentTime = v;
+            }}
+          />
+          <time className="nplay__t">{clock(dur)}</time>
+          <button
+            type="button"
+            className="nplay__rate"
+            onClick={() => setRate(RATES[(RATES.indexOf(rate) + 1) % RATES.length] ?? 1)}
+            aria-label={`재생 속도 ${rate}배`}
+            title="재생 속도"
+          >
+            {rate}×
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -224,6 +350,16 @@ export function NoteView({
   const [saved, setSaved] = useState<{ path?: string; error?: string } | null>(null);
   const [notion, setNotion] = useState<{ state: "connect" | "again" | "busy" | "done" | "error"; url?: string; error?: string } | null>(null);
   const [current, setCurrent] = useState("summary");
+  const [sumOpen, setSumOpen] = useState(false);
+  const hasAudio = !lecture.sample && !!lecture.server?.lectureId;
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playSec, setPlaySec] = useState<number | null>(null);
+  const play = (sec: number) => {
+    const a = audio.current;
+    if (!a) return;
+    a.currentTime = Math.max(0, sec);
+    void a.play().catch(() => {});
+  };
   const [editing, setEditing] = useState(false);
   const dirty = useRef(false);
   const onDirty = useCallback((v: boolean) => void (dirty.current = v), []);
@@ -280,6 +416,7 @@ export function NoteView({
     if (s) go(String(s.ord));
   };
   const go = (key: string) => {
+    if (key === "summary") setSumOpen(true);
     setCurrent(key);
     document.getElementById(`n-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -507,19 +644,38 @@ export function NoteView({
           ) : (
           <div className="npaper" ref={paper}>
             {note.summaryMd && (
-              <section id="n-summary" className="nsec nsec--summary">
-                <h2>요약</h2>
+              <details
+                id="n-summary"
+                className="nsec nsec--summary"
+                open={sumOpen}
+                onToggle={(e) => setSumOpen((e.currentTarget as HTMLDetailsElement).open)}
+              >
+                <summary>
+                  <h2>요약</h2>
+                  <span className="nsum__hint">{sumOpen ? "접기" : "펼치기"}</span>
+                </summary>
                 <Prose md={dropHead(note.summaryMd)} />
-              </section>
+              </details>
             )}
             {note.sections.map((s) => (
               <section key={s.ord} id={`n-${s.ord}`} className="nsec">
-                <p className="nsec__time">
-                  {clock(s.startSec)} – {clock(s.endSec)}
-                </p>
+                {hasAudio ? (
+                  <button type="button" className="nsec__time" onClick={() => play(s.startSec)} title="이 부분부터 녹음 듣기">
+                    <Icon name="play" /> {clock(s.startSec)} – {clock(s.endSec)}
+                  </button>
+                ) : (
+                  <p className="nsec__time">
+                    {clock(s.startSec)} – {clock(s.endSec)}
+                  </p>
+                )}
                 <h2>{s.title}</h2>
-                <Media s={s} onZoom={(src, alt) => setZoom({ src, alt })} />
-                <Prose md={dropHead(s.markdown)} />
+                {piecesOf(dropHead(s.markdown), mediaOf(s)).map((p, i) =>
+                  p.kind === "media" ? (
+                    <Media key={i} items={p.items} title={s.title} onZoom={(src, alt) => setZoom({ src, alt })} />
+                  ) : (
+                    <Prose key={i} md={p.md} />
+                  ),
+                )}
               </section>
             ))}
           </div>
@@ -529,12 +685,17 @@ export function NoteView({
               lines={script.lines}
               err={script.err}
               range={now ? [now.startSec, now.endSec] : null}
-              onPick={goTime}
+              onPick={(sec) => {
+                goTime(sec);
+                if (hasAudio) play(sec);
+              }}
+              playSec={playSec}
               onHide={() => showSide(false)}
             />
           )}
         </div>
       )}
+      {hasAudio && note && !editing && <Player id={lecture.id} audio={audio} total={lecture.audio.seconds} onTime={setPlaySec} />}
       {zoom && <Zoom src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}
     </div>
   );

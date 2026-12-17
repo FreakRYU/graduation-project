@@ -117,6 +117,8 @@ export const providerName = (p: string) => PROVIDERS[p] || p;
 
 /** "gemini-2.5-flash" → "Gemini 2.5 Flash" 처럼 읽기 쉬운 이름 */
 export function modelName(id: string) {
+  if (/^openrouter\/(free|auto)/.test(id)) return "OpenRouter 자동 선택(무료)";
+  if (/^kilo-auto\//.test(id)) return "Kilo 자동 선택(무료)";
   const base = id.replace(/^[^/]+\//, "").replace(/:free$/, "");
   return base
     .split(/[-_]/)
@@ -164,4 +166,70 @@ export function untilText(iso: string, now = Date.now()) {
         : `${d.getMonth() + 1}/${d.getDate()}`;
   const h = d.getHours();
   return `${day} ${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/* ---------- 모델 계열 (화면에 보이는 LLM 이름과 아이콘) ---------- */
+
+export type Family = { id: string; name: string; icon: string };
+
+// [모델 id 에 들어 있는 말, 계열 id, 보이는 이름, 아이콘 파일(assets/llm/lobe)]
+const FAMILY_RULES: [RegExp, string, string, string][] = [
+  [/\bnemotron\b/, "nemotron", "Nemotron", "nvidia-color"],
+  [/\b(qwen|qwq|qvq)\b/, "qwen", "Qwen", "qwen-color"],
+  [/\bgemini\b|\blearnlm\b/, "gemini", "Gemini", "gemini-color"],
+  [/\bgemma\b/, "gemma", "Gemma", "gemma-color"],
+  [/\b(gpt|chatgpt)\b|\bo [134]\b/, "gpt", "GPT", "openai"],
+  [/\b(llama|codellama|stheno|euryale|lumimaid)\b/, "llama", "Llama", "meta-color"],
+  [/\bhermes\b/, "hermes", "Hermes", "nousresearch"],
+  [/\b(mistral|mixtral|codestral|magistral|devstral|ministral|pixtral|nemo|magnum|rocinante|cydonia|nemomix)\b/, "mistral", "Mistral", "mistral-color"],
+  [/\bdeepseek\b/, "deepseek", "DeepSeek", "deepseek-color"],
+  [/\bclaude\b/, "claude", "Claude", "claude-color"],
+  [/\bgrok\b/, "grok", "Grok", "grok"],
+  [/\bphi\b/, "phi", "Phi", "microsoft-color"],
+  [/\b(glm|chatglm)\b/, "glm", "GLM", "zhipu-color"],
+  [/\b(kimi|moonshot)\b/, "kimi", "Kimi", "kimi-color"],
+  [/\b(minimax|abab)\b/, "minimax", "MiniMax", "minimax-color"],
+  [/\b(command|aya|c4ai)\b/, "command", "Command", "cohere-color"],
+  [/\bgranite\b/, "granite", "Granite", "ibm"],
+];
+
+/** 모델 id → 계열. "openrouter/free" 처럼 OpenRouter 가 고른 무료 모델은 OpenRouter 로 둔다 */
+export function familyOf(modelId: string, provider = ""): Family | null {
+  const lower = (modelId || "").trim().toLowerCase();
+  const name = lower.replace(/:.*$/, "");
+  const words = name.replace(/([a-z])(\d)/g, "$1 $2").replace(/(\d)([a-z])/g, "$1 $2").replace(/[-_./]/g, " ");
+  const hit = FAMILY_RULES.find(([re]) => re.test(words));
+  if (hit) return { id: hit[1], name: hit[2], icon: hit[3] };
+  if (/^openrouter\/(free|auto)/.test(name)) return { id: "openrouter", name: "OpenRouter 자동", icon: "openrouter" };
+  if (/^kilo-auto\//.test(name)) return { id: "kilo-auto", name: "Kilo 자동", icon: "" };
+  if (provider === "ollama") return { id: "ollama", name: "Ollama", icon: "ollama" };
+  return null;
+}
+
+/** 같은 계열 모델끼리 묶어 많이 쓴 순으로 */
+export function groupByFamily(list: UsedModel[]) {
+  const out: { key: string; family: Family | null; calls: number; models: UsedModel[] }[] = [];
+  for (const m of list) {
+    const family = familyOf(m.model, m.provider);
+    const key = family?.id ?? `?${m.model}`;
+    const g = out.find((x) => x.key === key);
+    if (g) {
+      g.calls += m.calls;
+      g.models.push(m);
+    } else out.push({ key, family, calls: m.calls, models: [m] });
+  }
+  return out.sort((a, b) => b.calls - a.calls);
+}
+
+/** 모델 목록 여러 개(강의마다)를 하나로 합친다 */
+export function sumModels(lists: (UsedModel[] | undefined)[]): UsedModel[] {
+  const map = new Map<string, UsedModel>();
+  for (const list of lists)
+    for (const m of list ?? []) {
+      const k = `${m.provider}\u0000${m.model}`;
+      const v = map.get(k);
+      if (v) v.calls += m.calls;
+      else map.set(k, { ...m });
+    }
+  return [...map.values()].sort((a, b) => b.calls - a.calls);
 }

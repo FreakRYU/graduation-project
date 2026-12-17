@@ -1,6 +1,6 @@
 // 다시노트 데스크톱 껍데기. 화면은 dist/(또는 개발 중에는 Vite 주소)를 띄우고,
 // OS 가 필요한 일(사양 확인, 키 암호화 저장, 외부 서비스 확인, 브라우저 열기)만 여기서 한다.
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -10,6 +10,12 @@ const { Downloader } = require("./downloads.cjs");
 const { Services } = require("./services.cjs");
 const { Processor, friendly, notionError } = require("./processor.cjs");
 const { fetchQuota } = require("./quota.cjs");
+const { createReadStream } = require("node:fs");
+const { Readable } = require("node:stream");
+
+// 노트 화면에서 녹음을 듣는다: dasi-audio://lecture/<강의 id>. 녹음은 엔진 저장 폴더에만 있다
+protocol.registerSchemesAsPrivileged([{ scheme: "dasi-audio", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
+const AUDIO_TYPE = { mp3: "audio/mpeg", m4a: "audio/mp4", mp4: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", webm: "audio/webm", flac: "audio/flac", aac: "audio/aac" };
 const { addSample, sampleNote, sampleMarkdown } = require("./sample.cjs");
 
 const DEV_URL = process.env.DASI_DEV_URL;
@@ -685,7 +691,7 @@ const mmss = (sec) => {
 function editedMarkdown(n, title) {
   const out = [`# ${title}`, ""];
   if (n.summaryMd?.trim()) out.push(n.summaryMd.trim(), "");
-  for (const s of n.sections) out.push(`## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${s.title}`, "", String(s.markdown || "").replace(/^\s*#{1,3} [^\n]*\n+/, "").trim(), "");
+  for (const s of n.sections) out.push(`## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${s.title}`, "", String(s.markdown || "").replace(/^\s*(?:#{1,2} [^\n]*|### \[[^\n]*)\n+/, "").trim(), "");
   return out.join("\n");
 }
 
@@ -733,6 +739,19 @@ ipcMain.handle("note:saveMd", async (e, id, name) => {
 });
 // ---------- 노션으로 보내기 ----------
 /** 고친 노트 → 노션으로 보낼 글. 그림은 놓은 순서대로 slide:쪽, figure:구간, photo:순번 으로 가리킨다 */
+function slideAt(body, startSec, endSec, slideSec) {
+  const marks = [0];
+  for (const m of body.matchAll(/^###\s/gm)) if (m.index > 0) marks.push(m.index);
+  if (marks.length < 2 || !(endSec > startSec)) return 0;
+  const len = body.length || 1;
+  let best = 0;
+  let gap = Infinity;
+  for (const at of marks) {
+    const d = Math.abs(startSec + (at / len) * (endSec - startSec) - slideSec);
+    if (d < gap) [best, gap] = [at, d];
+  }
+  return best;
+}
 function editedForNotion(n) {
   const photos = [];
   const body = (md) => String(md || "").replace(/^\s*#{1,3} [^\n]*\n+/, "").trim();
@@ -741,17 +760,28 @@ function editedForNotion(n) {
   if (n.summaryMd?.trim()) out.push("## 전체 요약", body(n.summaryMd));
   for (const s of n.sections) {
     out.push(`## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${String(s.title || "").replace(/\n/g, " ")}`);
+    // 고친 노트는 그림마다 본문 속 자리(at, 글자 위치)가 있다. 그 자리에서 글을 나눠 그림을 끼운다.
+    // 고치지 않은 노트는 화면(noteParts.ts slideAt)과 같이 슬라이드를 시각이 가까운 소제목 앞에 둔다
+    const text = String(s.markdown || "").replace(/^\s*(?:#{1,2} [^\n]*|### \[[^\n]*)\n+/, "");
     const media = s.media ?? [
-      ...(s.slides || []).map((x) => ({ kind: "slide", page: x.page, startSec: x.startSec })),
-      ...(s.figureUrl ? [{ kind: "figure", url: s.figureUrl }] : []),
+      ...(s.figureUrl ? [{ kind: "figure", url: s.figureUrl, at: 0 }] : []),
+      ...(s.slides || []).map((x) => ({ kind: "slide", page: x.page, startSec: x.startSec, at: slideAt(text, s.startSec, s.endSec, x.startSec) })),
     ];
-    for (const m of media) {
+    const img = (m) => {
       const ord = m.kind === "figure" && /\/figures\/(\d+)\.svg/.exec(m.url || "")?.[1];
-      if (m.kind === "slide") out.push(`![${m.page}쪽 · ${mmss(m.startSec)}](slide:${m.page})`);
-      else if (ord) out.push(`![도식](figure:${ord})`);
-      else if (m.kind === "photo") out.push(`![${alt(m.name)}](photo:${photos.push(String(m.url)) - 1})`);
+      if (m.kind === "slide") return `![${m.page}쪽 · ${mmss(m.startSec)}](slide:${m.page})`;
+      if (ord) return `![도식](figure:${ord})`;
+      if (m.kind === "photo") return `![${alt(m.name)}](photo:${photos.push(String(m.url)) - 1})`;
+      return "";
+    };
+    let pos = 0;
+    const sorted = media.map((m, i) => ({ m, i, at: Math.max(0, Math.min(text.length, Math.round(Number(m.at) || 0))) })).sort((x, y) => x.at - y.at || x.i - y.i);
+    for (const { m, at } of sorted) {
+      if (at > pos) out.push(text.slice(pos, at).trim());
+      pos = Math.max(pos, at);
+      out.push(img(m));
     }
-    out.push(body(s.markdown));
+    out.push(text.slice(pos).trim());
   }
   return { markdown: out.filter(Boolean).join("\n\n"), photos };
 }
@@ -767,7 +797,8 @@ ipcMain.handle("note:notion", async (_e, id) => {
     const token = await loadSecret("export.notion").catch(() => "");
     if (!conn?.pageId || !token) return { error: "노션을 먼저 연결해 주세요.", connect: true };
     const course = (await readJson("courses.json", [])).find((c) => c.id === l.courseId);
-    const ed = await editedNote(id);
+    // 고치지 않은 노트도 화면과 같은 자리에 슬라이드를 넣어 보낸다
+    const ed = (await editedNote(id)) || (await getProcessor().note(id));
     return await getProcessor().toNotion(id, {
       token,
       pageId: conn.pageId,
@@ -858,8 +889,38 @@ app.on("second-instance", () => {
   w.focus();
 });
 
+async function audioFile(id) {
+  const l = (await readJson("lectures.json", [])).find((x) => x.id === id);
+  const sid = l?.server?.lectureId;
+  if (!sid || !services) return null;
+  const dir = path.join(services.o.dataDir, "storage", "lectures", String(Math.trunc(Number(sid))));
+  const name = (await fs.readdir(dir).catch(() => [])).find((f) => /^audio\.[a-z0-9]+$/i.test(f));
+  return name ? path.join(dir, name) : null;
+}
+async function serveAudio(req) {
+  const id = decodeURIComponent(new URL(req.url).pathname.replace(/^\//, ""));
+  const file = await audioFile(id);
+  if (!file) return new Response("녹음을 찾지 못했어요.", { status: 404 });
+  const size = (await fs.stat(file)).size;
+  const type = AUDIO_TYPE[path.extname(file).slice(1).toLowerCase()] || "application/octet-stream";
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.get("range") || "");
+  if (!m) {
+    return new Response(Readable.toWeb(createReadStream(file)), {
+      headers: { "Content-Type": type, "Content-Length": String(size), "Accept-Ranges": "bytes" },
+    });
+  }
+  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start >= size || start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+  return new Response(Readable.toWeb(createReadStream(file, { start, end })), {
+    status: 206,
+    headers: { "Content-Type": type, "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${size}`, "Accept-Ranges": "bytes" },
+  });
+}
+
 app.whenReady().then(async () => {
   if (!first) return;
+  protocol.handle("dasi-audio", (req) => serveAudio(req).catch((e) => new Response(String(e?.message || e), { status: 500 })));
   createWindow();
   if ((await readJson("setup.json", {})).finished) getServices().start();
   app.on("activate", () => {

@@ -19,7 +19,7 @@ import {
 } from "./courses";
 import { duration, stageLabel, type Lecture } from "./lectures";
 import type { Setup } from "./setup";
-import { AiQuota, ModelStack, useEta } from "./AiBits";
+import { AiUsage, ModelStack, useEta } from "./AiBits";
 
 /* ---------- 공통 ---------- */
 
@@ -36,7 +36,9 @@ export function Icon({
     | "close"
     | "ask"
     | "audio"
-    | "trash";
+    | "trash"
+    | "play"
+    | "pause";
 }) {
   const d = {
     plus: "M10 4v12M4 10h12",
@@ -49,6 +51,8 @@ export function Icon({
     ask: "M4 5h12v8H9l-4 3v-3H4Z",
     audio: "M4 9v2M7 6v8M10 3v14M13 6v8M16 8v4",
     trash: "M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10",
+    play: "M7 4.5v11l8.5-5.5Z",
+    pause: "M7.5 5v10M12.5 5v10",
   }[name];
   return (
     <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
@@ -498,7 +502,7 @@ export function Dashboard({
       )}
 
       <h2 className="home__title">최근 올린 강의</h2>
-      {lectures.length > 0 && <AiQuota />}
+      {lectures.length > 0 && <AiUsage lists={lectures.map((l) => l.models)} scope="모든 과목" />}
       {lectures.length ? (
         <ul className="lrows">
           {[...lectures]
@@ -682,7 +686,7 @@ export function CoursePage({
         강의 회차 <span>{lectures.length}</span>
       </h2>
       {lectures.length > 0 && engine}
-      {lectures.length > 0 && <AiQuota />}
+      {lectures.length > 0 && <AiUsage lists={lectures.map((l) => l.models)} scope="이 과목" />}
       {lectures.length > 0 && (
         <ul className="lrows">
           {[...lectures]

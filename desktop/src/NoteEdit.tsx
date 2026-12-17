@@ -1,4 +1,4 @@
-// 노트 고치기: 제목·글은 그 자리에서 바로 고치고, 슬라이드·그림·사진은 끌어다 옮긴다.
+// 노트 고치기: 제목·글은 그 자리에서 바로 고치고, 슬라이드·그림·사진은 끌어서 글 사이 아무 자리에나 옮긴다.
 // 글은 화면에 보이는 모양 그대로 고치고(contentEditable), 저장할 때 고친 칸만 마크다운으로 바꾼다.
 // 손대지 않은 칸은 원래 마크다운을 그대로 둬서 저장만 해도 글이 바뀌는 일이 없게 한다.
 import TurndownService from "turndown";
@@ -6,7 +6,7 @@ import { gfm } from "turndown-plugin-gfm";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from "react";
 import type { Note, NoteMedia, NoteSection } from "./bridge";
 import { Icon } from "./Home";
-import { clock, dropHead, html, mediaLabel, mediaOf } from "./noteParts";
+import { clock, dropHead, html, mediaLabel, mediaOf, piecesOf } from "./noteParts";
 
 const td = new TurndownService({ headingStyle: "atx", bulletListMarker: "-", codeBlockStyle: "fenced", emDelimiter: "*" });
 td.use(gfm);
@@ -15,6 +15,9 @@ const toMd = (h: string) => td.turndown(h).replace(/\n{3,}/g, "\n\n").trim();
 const PHOTO_MAX = 1600; // 넣은 사진은 긴 변을 이만큼으로 줄여 노트 파일이 너무 커지지 않게 한다
 const PHOTO_MB = 20;
 
+/** 섹션 본문은 글 조각과 그림 묶음이 번갈아 온다. 맨 앞은 늘 그림 묶음(비어 있어도) */
+type Part = { t: "text"; key: string; md: string } | { t: "media"; key: string; items: NoteMedia[] };
+
 type Draft = {
   key: string;
   ord: number;
@@ -22,27 +25,37 @@ type Draft = {
   startSec: number;
   endSec: number;
   head: string; // 원래 본문 맨 앞 머리줄(있으면)
-  body: string; // 원래 본문(머리줄 뺀 마크다운)
-  media: NoteMedia[];
+  parts: Part[];
 };
 
-const headOf = (md: string) => md.match(/^\s*#{1,3} [^\n]*\n+/)?.[0] ?? "";
+const headOf = (md: string) => md.match(/^\s*(?:#{1,2} [^\n]*|### \[[^\n]*)\n+/)?.[0] ?? "";
 
-function draftOf(n: Note): { summary: Draft; sections: Draft[] } {
-  const d = (s: NoteSection): Draft => ({
-    key: `s${s.ord}`,
-    ord: s.ord,
-    title: s.title,
-    startSec: s.startSec,
-    endSec: s.endSec,
-    head: headOf(s.markdown),
-    body: dropHead(s.markdown),
-    media: mediaOf(s),
-  });
-  return {
-    summary: { key: "summary", ord: -1, title: "요약", startSec: 0, endSec: 0, head: headOf(n.summaryMd), body: dropHead(n.summaryMd), media: [] },
-    sections: n.sections.map(d),
+let seq = 0;
+const newKey = (p: string) => `${p}${++seq}`;
+
+function draftOf(n: Note): { summary: { head: string; md: string }; sections: Draft[] } {
+  const d = (s: NoteSection): Draft => {
+    const parts: Part[] = piecesOf(dropHead(s.markdown), mediaOf(s)).map((p) =>
+      p.kind === "media" ? { t: "media", key: newKey("m"), items: p.items.map(({ at: _at, ...m }) => m as NoteMedia) } : { t: "text", key: newKey("t"), md: p.md },
+    );
+    if (parts[0]?.t !== "media") parts.unshift({ t: "media", key: newKey("m"), items: [] });
+    if (parts.at(-1)?.t !== "text") parts.push({ t: "text", key: newKey("t"), md: "" });
+    return { key: `s${s.ord}`, ord: s.ord, title: s.title, startSec: s.startSec, endSec: s.endSec, head: headOf(s.markdown), parts };
   };
+  return { summary: { head: headOf(n.summaryMd), md: dropHead(n.summaryMd) }, sections: n.sections.map(d) };
+}
+
+/** 글 칸의 HTML 을 맨 위 단락 경계에서 둘로 나눈다 */
+function splitHtml(h: string, at: number): [string, string] {
+  const box = document.createElement("div");
+  box.innerHTML = h;
+  const kids = [...box.childNodes].filter((n) => n.nodeType === 1 || (n.textContent ?? "").trim());
+  const wrap = (ns: Node[]) => {
+    const b = document.createElement("div");
+    ns.forEach((x) => b.appendChild(x.cloneNode(true)));
+    return b.innerHTML;
+  };
+  return [wrap(kids.slice(0, at)), wrap(kids.slice(at))];
 }
 
 const mmss = (sec: number) => {
@@ -130,8 +143,10 @@ function Tools() {
   );
 }
 
-type Drag = { from: number; i: number } | null;
-type Spot = { sec: number; at: number } | null;
+/** 끌고 있는 그림: 섹션 k, 조각 j, 묶음 안 i 번째 */
+type Drag = { k: number; j: number; i: number } | null;
+/** 놓일 자리: 그림 묶음 안 at 번째 앞, 또는 글 조각의 block 번째 단락 앞(y 는 표시선 위치) */
+type Spot = { k: number; j: number; at: number; y?: number } | null;
 
 export function NoteEditor({
   note,
@@ -166,27 +181,74 @@ export function NoteEditor({
     htmls.current[key] = h;
     touch();
   };
-  const bodyOf = (x: Draft) => (x.key in htmls.current ? toMd(htmls.current[x.key]) : x.body);
+  const mdOf = (p: { key: string; md: string }) => (p.key in htmls.current ? toMd(htmls.current[p.key]) : p.md);
+  const htmlOf = (p: { key: string; md: string }) => htmls.current[p.key] ?? html(p.md);
 
-  /** 그림 하나를 (sec, at) 자리로 옮기거나, 새 사진들을 그 자리에 넣는다 */
-  const place = (sec: number, at: number, add?: NoteMedia[]) => {
-    const moving = drag.current; // 상태 갱신은 나중에 돌므로 지금 값을 잡아 둔다
-    setD((x) => {
-      const secs = x.sections.map((s) => ({ ...s, media: [...s.media] }));
-      if (add) secs[sec].media.splice(at, 0, ...add);
-      else if (moving) {
-        const { from, i } = moving;
-        const [m] = secs[from].media.splice(i, 1);
-        if (!m) return x;
-        if (from === sec && i < at) at -= 1;
-        secs[sec].media.splice(at, 0, m);
+  /** 빈 그림 묶음을 지우고, 이웃한 글 조각·그림 묶음을 합친다 */
+  const tidy = (parts: Part[]): Part[] => {
+    const out: Part[] = [];
+    for (const p of parts) {
+      const last = out.at(-1);
+      if (p.t === "media" && !p.items.length && out.length) continue;
+      if (p.t === "text" && last?.t === "text") {
+        const md = [mdOf(last), mdOf(p)].filter((x) => x.trim()).join("\n\n");
+        delete htmls.current[last.key];
+        delete htmls.current[p.key];
+        out[out.length - 1] = { t: "text", key: newKey("t"), md };
+      } else if (p.t === "media" && last?.t === "media") out[out.length - 1] = { ...last, items: [...last.items, ...p.items] };
+      else out.push(p);
+    }
+    // 그림 묶음 사이의 빈 글 조각은 빼고 묶음을 합친다
+    for (let j = out.length - 2; j > 0; j--) {
+      const p = out[j];
+      if (p.t === "text" && !mdOf(p).trim() && out[j - 1].t === "media" && out[j + 1].t === "media") {
+        const a = out[j - 1] as Extract<Part, { t: "media" }>;
+        const b = out[j + 1] as Extract<Part, { t: "media" }>;
+        out.splice(j - 1, 3, { ...a, items: [...a.items, ...b.items] });
       }
-      return { ...x, sections: secs };
-    });
+    }
+    if (out[0]?.t !== "media") out.unshift({ t: "media", key: newKey("m"), items: [] });
+    if (out.at(-1)?.t !== "text") out.push({ t: "text", key: newKey("t"), md: "" });
+    return out;
+  };
+
+  /** 그림을 (k, j, at) 자리로 옮기거나, 새 사진들을 그 자리에 넣는다. j 가 글 조각이면 at 번째 단락 앞에서 글을 나눈다 */
+  const place = (k: number, j: number, at: number, add?: NoteMedia[]) => {
+    const moving = drag.current; // 상태 갱신은 나중에 돌므로 지금 값을 잡아 둔다
+    {
+      const x = d;
+      const secs = x.sections.map((s) => ({ ...s, parts: s.parts.map((p) => (p.t === "media" ? { ...p, items: [...p.items] } : p)) }));
+      let items = add ?? [];
+      if (!add && moving) {
+        const src = secs[moving.k].parts[moving.j];
+        if (src?.t !== "media") return;
+        const [m] = src.items.splice(moving.i, 1);
+        if (!m) return;
+        if (moving.k === k && moving.j === j && moving.i < at) at -= 1;
+        items = [m];
+      }
+      if (!items.length) return;
+      const parts = secs[k].parts;
+      const target = parts[j];
+      if (target.t === "media") target.items.splice(at, 0, ...items);
+      else {
+        const [a, b] = splitHtml(htmlOf(target), at);
+        delete htmls.current[target.key];
+        parts.splice(
+          j,
+          1,
+          { t: "text", key: newKey("t"), md: toMd(a) },
+          { t: "media", key: newKey("m"), items },
+          { t: "text", key: newKey("t"), md: toMd(b) },
+        );
+      }
+      for (const i of new Set([k, moving?.k ?? k])) secs[i] = { ...secs[i], parts: tidy(secs[i].parts) };
+      setD({ ...x, sections: secs });
+    }
     touch();
   };
 
-  const addFiles = async (sec: number, at: number, files: File[]) => {
+  const addFiles = async (k: number, j: number, at: number, files: File[]) => {
     setErr("");
     const ok: NoteMedia[] = [];
     for (const f of files) {
@@ -196,72 +258,103 @@ export function NoteEditor({
         setErr(String((e as Error).message));
       }
     }
-    if (ok.length) place(sec, at, ok);
+    if (ok.length) place(k, j, at, ok);
   };
 
-  const remove = (sec: number, i: number) => {
-    setD((x) => ({ ...x, sections: x.sections.map((s, k) => (k === sec ? { ...s, media: s.media.filter((_, j) => j !== i) } : s)) }));
+  const editGroup = (k: number, j: number, fn: (items: NoteMedia[]) => NoteMedia[]) => {
+    setD({
+      ...d,
+      sections: d.sections.map((s, i) =>
+        i !== k ? s : { ...s, parts: tidy(s.parts.map((p, q) => (q === j && p.t === "media" ? { ...p, items: fn([...p.items]) } : p))) },
+      ),
+    });
     touch();
   };
-  const nudge = (sec: number, i: number, by: -1 | 1) => {
-    const j = i + by;
-    setD((x) => ({
-      ...x,
-      sections: x.sections.map((s, k) => {
-        if (k !== sec || j < 0 || j >= s.media.length) return s;
-        const m = [...s.media];
-        [m[i], m[j]] = [m[j], m[i]];
-        return { ...s, media: m };
-      }),
-    }));
-    touch();
-  };
+  const remove = (k: number, j: number, i: number) => editGroup(k, j, (m) => m.filter((_, q) => q !== i));
+  const nudge = (k: number, j: number, i: number, by: -1 | 1) =>
+    editGroup(k, j, (m) => {
+      const q = i + by;
+      if (q >= 0 && q < m.length) [m[i], m[q]] = [m[q], m[i]];
+      return m;
+    });
 
-  // 끌어다 놓기: 그림 위에서는 그 그림 앞/뒤, 빈 곳에서는 맨 뒤
-  const over = (sec: number, at: number) => (e: DragEvent) => {
-    if (!drag.current && !e.dataTransfer.types.includes("Files")) return;
+  const accepts = (e: DragEvent) => !!drag.current || e.dataTransfer.types.includes("Files");
+  // 그림 묶음 위: 그림의 왼쪽/오른쪽 절반, 빈 곳이면 맨 뒤
+  const overGroup = (k: number, j: number, i: number, len: number) => (e: DragEvent) => {
+    if (!accepts(e)) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = drag.current ? "move" : "copy";
-    let pos = at;
-    if (at >= 0) {
+    let at = len;
+    if (i >= 0) {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      pos = e.clientX > r.left + r.width / 2 ? at + 1 : at;
-    } else pos = d.sections[sec].media.length;
-    if (spot?.sec !== sec || spot.at !== pos) setSpot({ sec, at: pos });
+      at = e.clientX > r.left + r.width / 2 ? i + 1 : i;
+    }
+    if (spot?.k !== k || spot.j !== j || spot.at !== at) setSpot({ k, j, at });
   };
-  const drop = (sec: number) => (e: DragEvent) => {
+  // 글 위: 가장 가까운 단락 경계
+  const overText = (k: number, j: number) => (e: DragEvent) => {
+    if (!accepts(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    const at = spot?.sec === sec ? spot.at : d.sections[sec].media.length;
+    e.dataTransfer.dropEffect = drag.current ? "move" : "copy";
+    const box = e.currentTarget as HTMLElement;
+    const kids = [...(box.querySelector(".nedit__text")?.children ?? [])] as HTMLElement[];
+    const top = box.getBoundingClientRect().top;
+    let at = kids.length;
+    for (let q = 0; q < kids.length; q++) {
+      const r = kids[q].getBoundingClientRect();
+      if (e.clientY < r.top + r.height / 2) {
+        at = q;
+        break;
+      }
+    }
+    const y = !kids.length ? 0 : at < kids.length ? kids[at].getBoundingClientRect().top - top - 6 : kids.at(-1)!.getBoundingClientRect().bottom - top + 4;
+    if (spot?.k !== k || spot.j !== j || spot.at !== at) setSpot({ k, j, at, y });
+  };
+  const dropAt = (k: number, j: number) => (e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const at = spot?.k === k && spot.j === j ? spot.at : 0;
     setSpot(null);
-    if (drag.current) place(sec, at);
+    if (drag.current) place(k, j, at);
     else {
       const files = imageFiles(e);
-      if (files.length) void addFiles(sec, at, files);
+      if (files.length) void addFiles(k, j, at, files);
     }
     drag.current = null;
+  };
+  const leave = (e: DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setSpot(null);
   };
 
   const save = async () => {
     setBusy(true);
     setErr("");
     const sections: NoteSection[] = d.sections.map((s) => {
-      const body = bodyOf(s);
+      let body = "";
+      const media: NoteMedia[] = [];
+      for (const p of s.parts) {
+        if (p.t === "text") {
+          const md = mdOf(p).trim();
+          if (md) body = body ? `${body}\n\n${md}` : md;
+        } else for (const m of p.items) media.push({ ...m, at: body ? body.length + 2 : 0 });
+      }
+      for (const m of media) m.at = Math.min(m.at ?? 0, body.length);
       const head = s.head ? `## [${mmss(s.startSec)} ~ ${mmss(s.endSec)}] ${s.title.trim()}\n\n` : "";
-      const slides = s.media.flatMap((m) => (m.kind === "slide" ? [{ page: m.page, startSec: m.startSec, endSec: m.endSec, imageUrl: m.url }] : []));
+      const slides = media.flatMap((m) => (m.kind === "slide" ? [{ page: m.page, startSec: m.startSec, endSec: m.endSec, imageUrl: m.url }] : []));
       return {
         ord: s.ord,
         title: s.title.trim() || "제목 없음",
         startSec: s.startSec,
         endSec: s.endSec,
         markdown: head + body,
-        figureUrl: s.media.find((m) => m.kind === "figure")?.url ?? null,
+        figureUrl: media.find((m) => m.kind === "figure")?.url ?? null,
         slides,
-        media: s.media,
+        media,
       };
     });
-    const sum = bodyOf(d.summary);
+    const sum = mdOf({ key: "summary", md: d.summary.md });
     const out: Note = { summaryMd: d.summary.head + sum, figureMode: note.figureMode, sections };
     const e = await onSave(out);
     setBusy(false);
@@ -283,7 +376,7 @@ export function NoteEditor({
         </div>
       </div>
       <p className="nedit__hint">
-        글을 눌러 바로 고치세요. 슬라이드·그림은 끌어서 다른 자리나 다른 섹션으로 옮기고, 컴퓨터의 사진을 끌어다 놓으면 그 자리에 들어가요.
+        글을 눌러 바로 고치세요. 슬라이드·그림은 끌어서 글 사이 원하는 자리나 다른 섹션에 놓을 수 있고, 컴퓨터의 사진을 끌어다 놓으면 그 자리에 들어가요.
       </p>
       {err && (
         <p className="nview__err" role="alert">
@@ -291,10 +384,10 @@ export function NoteEditor({
         </p>
       )}
 
-      {(note.summaryMd || d.summary.body) && (
+      {(note.summaryMd || d.summary.md) && (
         <section id="n-summary" className="nsec nsec--summary">
           <h2>요약</h2>
-          <Rich md={d.summary.body} label="요약 고치기" onInput={(h) => setHtml("summary", h)} />
+          <Rich md={d.summary.md} label="요약 고치기" onInput={(h) => setHtml("summary", h)} />
         </section>
       )}
 
@@ -309,66 +402,75 @@ export function NoteEditor({
             aria-label={`${clock(s.startSec)} 섹션 제목`}
             onChange={(e) => setSec(k, { title: e.target.value })}
           />
-          <div
-            className={`nedit__media${spot?.sec === k ? " is-over" : ""}${s.media.length ? "" : " is-empty"}`}
-            onDragOver={over(k, -1)}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setSpot(null);
-            }}
-            onDrop={drop(k)}
-          >
-            {s.media.map((m, i) => (
+          {s.parts.map((p, j) =>
+            p.t === "text" ? (
+              <div key={p.key} className="nedit__textwrap" onDragOver={overText(k, j)} onDragLeave={leave} onDrop={dropAt(k, j)}>
+                <Rich md={p.md} label={`${s.title} 본문 고치기`} onInput={(h) => setHtml(p.key, h)} />
+                {spot?.k === k && spot.j === j && <div className="nedit__line" style={{ top: spot.y ?? 0 }} aria-hidden="true" />}
+              </div>
+            ) : (
               <div
-                key={`${m.url.slice(-40)}-${i}`}
-                className={`nedit__tile${spot?.sec === k && spot.at === i ? " is-before" : ""}${
-                  spot?.sec === k && spot.at === i + 1 && i === s.media.length - 1 ? " is-after" : ""
-                }`}
-                draggable
-                onDragStart={(e) => {
-                  drag.current = { from: k, i };
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", mediaLabel(m, s.title));
-                }}
-                onDragEnd={() => {
-                  drag.current = null;
-                  setSpot(null);
-                }}
-                onDragOver={over(k, i)}
-                onDrop={drop(k)}
+                key={p.key}
+                className={`nedit__media${spot?.k === k && spot.j === j ? " is-over" : ""}${p.items.length ? "" : " is-empty"}`}
+                onDragOver={overGroup(k, j, -1, p.items.length)}
+                onDragLeave={leave}
+                onDrop={dropAt(k, j)}
               >
-                <img src={m.url} alt={mediaLabel(m, s.title)} draggable={false} />
-                <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽` : m.kind === "figure" ? "그림" : "사진"}</span>
-                <div className="nedit__tileacts">
-                  <button type="button" aria-label={`${mediaLabel(m, s.title)} 앞으로`} disabled={i === 0} onClick={() => nudge(k, i, -1)}>
-                    ‹
-                  </button>
+                {p.items.map((m, i) => (
+                  <div
+                    key={`${m.url.slice(-40)}-${i}`}
+                    className={`nedit__tile${spot?.k === k && spot.j === j && spot.at === i ? " is-before" : ""}${
+                      spot?.k === k && spot.j === j && spot.at === i + 1 && i === p.items.length - 1 ? " is-after" : ""
+                    }`}
+                    draggable
+                    onDragStart={(e) => {
+                      drag.current = { k, j, i };
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", mediaLabel(m, s.title));
+                    }}
+                    onDragEnd={() => {
+                      drag.current = null;
+                      setSpot(null);
+                    }}
+                    onDragOver={overGroup(k, j, i, p.items.length)}
+                    onDrop={dropAt(k, j)}
+                  >
+                    <img src={m.url} alt={mediaLabel(m, s.title)} draggable={false} />
+                    <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽` : m.kind === "figure" ? "그림" : "사진"}</span>
+                    <div className="nedit__tileacts">
+                      <button type="button" aria-label={`${mediaLabel(m, s.title)} 앞으로`} disabled={i === 0} onClick={() => nudge(k, j, i, -1)}>
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${mediaLabel(m, s.title)} 뒤로`}
+                        disabled={i === p.items.length - 1}
+                        onClick={() => nudge(k, j, i, 1)}
+                      >
+                        ›
+                      </button>
+                      <button type="button" aria-label={`${mediaLabel(m, s.title)} 빼기`} onClick={() => remove(k, j, i)}>
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {j === 0 && (
                   <button
                     type="button"
-                    aria-label={`${mediaLabel(m, s.title)} 뒤로`}
-                    disabled={i === s.media.length - 1}
-                    onClick={() => nudge(k, i, 1)}
+                    className="nedit__add"
+                    onClick={() => {
+                      pickFor.current = k;
+                      pick.current?.click();
+                    }}
                   >
-                    ›
+                    <Icon name="plus" />
+                    {p.items.length ? "사진 넣기" : "사진을 끌어다 놓거나 눌러서 넣기"}
                   </button>
-                  <button type="button" aria-label={`${mediaLabel(m, s.title)} 빼기`} onClick={() => remove(k, i)}>
-                    <Icon name="close" />
-                  </button>
-                </div>
+                )}
               </div>
-            ))}
-            <button
-              type="button"
-              className="nedit__add"
-              onClick={() => {
-                pickFor.current = k;
-                pick.current?.click();
-              }}
-            >
-              <Icon name="plus" />
-              {s.media.length ? "사진 넣기" : "사진을 끌어다 놓거나 눌러서 넣기"}
-            </button>
-          </div>
-          <Rich md={s.body} label={`${s.title} 본문 고치기`} onInput={(h) => setHtml(s.key, h)} />
+            ),
+          )}
         </section>
       ))}
 
@@ -382,7 +484,8 @@ export function NoteEditor({
           const files = [...(e.target.files ?? [])];
           e.target.value = "";
           const k = pickFor.current;
-          if (files.length) void addFiles(k, d.sections[k].media.length, files);
+          const first = d.sections[k].parts[0];
+          if (files.length) void addFiles(k, 0, first.t === "media" ? first.items.length : 0, files);
         }}
       />
     </div>

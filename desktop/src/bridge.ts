@@ -68,10 +68,12 @@ export type NoteSection = {
   /** 사용자가 고친 노트에만 있다: 슬라이드·그림·직접 넣은 사진을 놓은 순서 */
   media?: NoteMedia[];
 };
-export type NoteMedia =
+/** at: 고친 노트에서 그림을 놓은 자리(본문 마크다운의 글자 위치, 문단 경계). 없으면 본문 맨 앞 */
+export type NoteMedia = (
   | { kind: "slide"; url: string; page: number; startSec: number; endSec: number }
   | { kind: "figure"; url: string }
-  | { kind: "photo"; url: string; name?: string };
+  | { kind: "photo"; url: string; name?: string }
+) & { at?: number };
 export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[]; edited?: boolean };
 type Failed = { error: string };
 

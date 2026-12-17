@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { desktop } from "./bridge";
 import {
-  groupByMaker,
+  groupByFamily,
   modelName,
+  sumModels,
   providerName,
   untilText,
   type Quota,
@@ -13,6 +14,9 @@ import {
 } from "./llm";
 import { MARKS } from "./llmMarks";
 
+// LLM 아이콘(LobeHub Icons, MIT). 모델 계열 → 파일
+const LOBE = import.meta.glob("./assets/llm/lobe/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const lobe = (file: string) => LOBE[`./assets/llm/lobe/${file}.svg`];
 // 실제 컬러 로고(gilbarbara/logos, CC0). 회사 id → 파일
 const LOGO_FILES = import.meta.glob("./assets/llm/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
 const logo = (file: string) => LOGO_FILES[`./assets/llm/${file}.svg`];
@@ -26,7 +30,9 @@ const PROVIDER_LOGO: Record<string, string> = {
 
 /* ---------- 노트를 쓴 모델 ---------- */
 
-function Mark({ id, provider }: { id?: string; provider: string }) {
+function Mark({ icon, id, provider }: { icon?: string; id?: string; provider: string }) {
+  const fam = icon ? lobe(icon) : undefined;
+  if (fam) return <img src={fam} alt="" />;
   const src = id && MAKER_LOGO[id] ? logo(MAKER_LOGO[id]) : undefined;
   if (src) return <img src={src} alt="" />;
   const m = id ? MARKS[id] : undefined;
@@ -51,19 +57,19 @@ function Mark({ id, provider }: { id?: string; provider: string }) {
 /** 겹쳐 놓은 동그란 아이콘들. 같은 회사 모델은 하나로 묶고, 많이 쓴 순으로 4개까지 */
 export function ModelStack({ models, live }: { models?: UsedModel[]; live?: boolean }) {
   if (!models?.length) return null;
-  const groups = groupByMaker(models);
+  const groups = groupByFamily(models);
   const shown = groups.slice(0, 4);
   const rest = groups.length - shown.length;
   const total = models.reduce((n, m) => n + m.calls, 0);
   const lines = models.map((m) => `${modelName(m.model)} · ${providerName(m.provider)} · ${m.calls}번`);
   const title = `${live ? "지금까지 노트를 쓴 AI" : "이 노트를 쓴 AI"} (모두 ${total}번 호출)\n${lines.join("\n")}`;
-  const lead = shown[0].maker?.name ?? modelName(shown[0].models[0].model);
+  const lead = shown[0].family?.name ?? modelName(shown[0].models[0].model);
   return (
     <span className="mstack" title={title} aria-label={title}>
       <span className="mstack__icons">
         {shown.map((g) => (
           <span key={g.key} className="mstack__dot">
-            <Mark id={g.maker?.id} provider={g.models[0].provider} />
+            <Mark icon={g.family?.icon} provider={g.models[0].provider} />
           </span>
         ))}
         {rest > 0 && <span className="mstack__dot mstack__more">+{rest}</span>}
@@ -239,5 +245,91 @@ export function AiQuota() {
         </p>
       )}
     </div>
+  );
+}
+
+/* ---------- AI 사용량 ---------- */
+
+/**
+ * 강의 목록 위의 사용량 카드: 지금까지 노트를 만들며 부른 AI 를 모델 계열별(Gemini, Qwen, Nemotron …)로,
+ * 그리고 거쳐 간 무료 AI 서비스별로 센다. 무료 AI 가 모두 막혔으면 그것도 알려 준다.
+ */
+export function AiUsage({ lists, scope }: { lists: (UsedModel[] | undefined)[]; scope: string }) {
+  const { q } = useQuota();
+  const [open, setOpen] = useState(false);
+  const all = sumModels(lists);
+  const notes = lists.filter((l) => l?.length).length;
+  if (!all.length) return null;
+  const total = all.reduce((n, m) => n + m.calls, 0);
+  const fams = groupByFamily(all);
+  const byApi = new Map<string, number>();
+  for (const m of all) byApi.set(m.provider, (byApi.get(m.provider) ?? 0) + m.calls);
+  const apis = [...byApi.entries()].sort((a, b) => b[1] - a[1]);
+  const out = q && q.total > 0 && q.usable === 0;
+  return (
+    <section className="aiu" aria-label="AI 사용량">
+      <div className="aiu__head">
+        <span className="aiu__label">AI 사용량</span>
+        <span className="aiu__sum">
+          {scope} 노트 {notes}개 · <b>모두 {total.toLocaleString()}번 호출</b> · 모델 {fams.length}종 · 서비스 {apis.length}곳
+        </span>
+        <button type="button" className="aiu__more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "접기" : "자세히"}
+        </button>
+      </div>
+      <ul className="aiu__fams">
+        {fams.map((g) => {
+          const name = g.family?.name ?? modelName(g.models[0].model);
+          const pct = Math.round((g.calls / total) * 100);
+          return (
+            <li key={g.key} title={g.models.map((m) => `${modelName(m.model)} · ${providerName(m.provider)} · ${m.calls}번`).join("\n")}>
+              <span className="aiu__icon">
+                <Mark icon={g.family?.icon} provider={g.models[0].provider} />
+              </span>
+              <span className="aiu__name">{name}</span>
+              <span className="aiu__bar" aria-hidden="true">
+                <i style={{ width: `${Math.max(3, pct)}%` }} />
+              </span>
+              <span className="aiu__n">
+                {g.calls.toLocaleString()}번 <small>{pct}%</small>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {open && (
+        <div className="aiu__detail">
+          <div>
+            <h4>부른 API (무료 AI 서비스)</h4>
+            <ul>
+              {apis.map(([p, n]) => (
+                <li key={p}>
+                  <span>{providerName(p)}</span>
+                  <b>{n.toLocaleString()}번</b>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4>모델별</h4>
+            <ul>
+              {all.map((m) => (
+                <li key={m.provider + m.model}>
+                  <span>
+                    {modelName(m.model)} <small>{providerName(m.provider)}</small>
+                  </span>
+                  <b>{m.calls.toLocaleString()}번</b>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+      {out && (
+        <p className="aiu__warn">
+          지금은 무료 AI {q!.total}곳이 모두 한도에 걸렸어요{q!.nextFree ? ` · ${untilText(q!.nextFree)} 다시 열려요` : ""}.
+        </p>
+      )}
+    </section>
   );
 }
