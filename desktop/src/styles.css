@@ -5716,8 +5716,7 @@ details.nsec--summary:not([open]) {
   background: #f1ebff;
 }
 /* 노트 위에 떠 있는 질문 줄과 펼친 질문 상자 */
-[data-theme="light"] .npaper .nask-bar,
-[data-theme="light"] .nask.is-open {
+[data-theme="light"] .npaper .nask-bar {
   --ink: #101828;
   --ink-3: #667085;
   background: rgba(255, 255, 255, 0.97);
@@ -5732,6 +5731,9 @@ details.nsec--summary:not([open]) {
 }
 [data-theme="light"] .nask.is-open .nask__piece {
   background: #fff;
+}
+[data-theme="light"] .nask.is-open .nask__shadow {
+  box-shadow: 0 10px 30px rgba(76, 29, 149, 0.18);
 }
 [data-theme="light"] .nfloat__acts {
   background: rgba(255, 255, 255, 0.95);
@@ -5777,4 +5779,31 @@ details.nsec--summary:not([open]) {
     max-width: 66%;
     margin-right: auto;
   }
+}
+
+/* 받아쓴 글 ↔ 챗봇 카드: 뒤집어도 테두리는 받아쓴 글 쪽과 똑같이 (보라 강조 없이) */
+.nside-stack.is-chat {
+  border-color: var(--edge);
+  box-shadow: none;
+}
+
+/* 받아쓴 글: 지금 구간은 왼쪽 막대 없이 이어진 줄을 한 덩어리로 둥글게 감싼다 */
+.nside__list button {
+  border-left: 0;
+  border-radius: 10px;
+  padding-left: 12px;
+}
+.nside__list li.is-now button {
+  border-radius: 0;
+}
+.nside__list li.is-now:not(li.is-now + li.is-now) button {
+  border-top-left-radius: 14px;
+  border-top-right-radius: 14px;
+}
+.nside__list li.is-now:not(:has(+ li.is-now)) button {
+  border-bottom-left-radius: 14px;
+  border-bottom-right-radius: 14px;
+}
+.nside__list li.is-say:not(.is-now) button {
+  border-radius: 10px;
 }
