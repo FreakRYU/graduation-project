@@ -2381,9 +2381,7 @@ body::after {
   transform-origin: 50% 0;
   will-change: transform;
 }
-.hero .shot {
-  animation: fx-hero-shot 1.1s var(--ease) 0.25s both;
-}
+/* 첫 화면이 훅으로 바뀌어서, 앱 화면은 불러올 때가 아니라 스크롤로 들어온다 */
 @keyframes fx-hero-shot {
   from {
     opacity: 0;
@@ -2809,5 +2807,793 @@ body {
 @media (max-width: 1024px) {
   .aiway {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================
+   첫 화면 훅 (components/Hook.tsx)
+   섹션이 화면에 붙어 있는 동안 스크롤로 질문을 하나씩 넘기고,
+   끝나면 다음 섹션(#start)이 위로 올라와 덮는다.
+   3D 얼굴: Microsoft Fluent Emoji 3D (MIT)
+   ========================================================== */
+.hook {
+  --p: 0;
+  --cover: 0;
+  --mx: 0;
+  --my: 0;
+  position: relative;
+  z-index: 0;
+  background: #fff;
+}
+.hook__stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: hidden;
+  isolation: isolate;
+  perspective: 1400px;
+  transform: scale(calc(1 - var(--cover) * 0.07));
+  filter: brightness(calc(1 - var(--cover) * 0.22));
+  transform-origin: 50% 30%;
+}
+
+/* 배경: 떠다니는 빛 세 덩이, 스크롤할수록 색이 돈다 */
+.hook__bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  filter: hue-rotate(calc(var(--p) * 140deg));
+}
+.hook__bg i {
+  position: absolute;
+  width: 56vmax;
+  height: 56vmax;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: 0.5;
+  animation: hook-blob 18s ease-in-out infinite alternate;
+}
+.hook__bg i:nth-child(1) {
+  left: -18vmax;
+  top: -20vmax;
+  background: #c4b5fd;
+}
+.hook__bg i:nth-child(2) {
+  right: -20vmax;
+  top: 8vmax;
+  background: #fbcfe8;
+  animation-duration: 22s;
+  animation-delay: -6s;
+}
+.hook__bg i:nth-child(3) {
+  left: 20vmax;
+  bottom: -32vmax;
+  background: #bfdbfe;
+  animation-duration: 26s;
+  animation-delay: -12s;
+}
+@keyframes hook-blob {
+  to {
+    translate: 8vmax 6vmax;
+    scale: 1.15;
+  }
+}
+
+/* ---------- 머리말: 처음엔 가운데 크게, 질문이 시작되면 위로 작게 ---------- */
+.hook__head {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(1100px, 90vw);
+  text-align: center;
+  translate: -50% -60%;
+  transition:
+    translate 0.9s var(--ease),
+    scale 0.9s var(--ease),
+    opacity 0.6s;
+}
+.hook__kicker {
+  display: inline-block;
+  margin: 0;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1.5px solid var(--edge);
+  box-shadow: 4px 4px 0 var(--violet-2);
+  color: var(--violet-2);
+  font-size: 16px;
+  font-weight: 800;
+}
+.hook__title {
+  margin: 22px 0 0;
+  font-size: clamp(38px, 6.4vw, 92px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.hook.is-intro .hook__head {
+  animation: hook-rise 1s var(--ease) both;
+}
+.hook.is-asks .hook__head {
+  translate: -50% calc(-50svh + 96px);
+  scale: 0.42;
+}
+.hook.is-pile .hook__head,
+.hook.is-answer .hook__head {
+  translate: -50% calc(-50svh - 40px);
+  scale: 0.42;
+  opacity: 0;
+}
+@keyframes hook-rise {
+  from {
+    opacity: 0;
+    translate: -50% -30%;
+  }
+}
+
+/* ---------- 질문: 지금 것은 가운데 크게, 지난 것은 작은 카드로 둘레에 쌓인다 ---------- */
+.hook__asks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hook__ask {
+  --cx: 0px;
+  --cy: 0px;
+  --r: 0deg;
+  --s: 0.36;
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: min(720px, 88vw);
+  padding: 28px 30px 30px;
+  border: 1.5px solid transparent;
+  border-radius: 28px;
+  text-align: center;
+  translate: -50% -40%;
+  scale: 0.85;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    translate 0.9s var(--ease),
+    scale 0.9s var(--ease),
+    rotate 0.9s var(--ease),
+    opacity 0.6s,
+    background-color 0.5s,
+    border-color 0.5s,
+    box-shadow 0.5s;
+}
+.hook__ask:nth-child(1) {
+  --cx: -35vw;
+  --cy: -17svh;
+  --r: -6deg;
+  --c: var(--violet-2);
+}
+.hook__ask:nth-child(2) {
+  --cx: 35vw;
+  --cy: -17svh;
+  --r: 5deg;
+  --c: var(--rasp);
+}
+.hook__ask:nth-child(3) {
+  --cx: -38vw;
+  --cy: 12svh;
+  --r: 4deg;
+  --c: var(--cobalt);
+}
+.hook__ask:nth-child(4) {
+  --cx: 38vw;
+  --cy: 12svh;
+  --r: -5deg;
+  --c: var(--tang);
+}
+.hook__ask:nth-child(5) {
+  --cx: -24vw;
+  --cy: 33svh;
+  --r: -3deg;
+  --c: var(--lime);
+}
+.hook__ask:nth-child(6) {
+  --cx: 24vw;
+  --cy: 33svh;
+  --r: 4deg;
+  --c: var(--sun);
+}
+.hook__ask.is-now {
+  translate: -50% -50%;
+  scale: 1;
+  opacity: 1;
+}
+.hook__ask.is-past {
+  translate: calc(-50% + var(--cx)) calc(-50% + var(--cy));
+  scale: var(--s);
+  rotate: var(--r);
+  opacity: 0.92;
+  background: #fff;
+  border-color: var(--edge);
+  box-shadow: 14px 14px 0 var(--c);
+}
+.hook__ask.is-gone {
+  translate: calc(-50% + var(--cx) * 1.7) calc(-50% + var(--cy) * 1.9);
+  scale: 0.3;
+  rotate: calc(var(--r) * 3);
+  opacity: 0;
+  background: #fff;
+}
+.hook__ask p {
+  margin: 18px 0 0;
+  font-size: clamp(24px, 3vw, 42px);
+  font-weight: 800;
+  line-height: 1.32;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.hook__ask p span {
+  display: inline-block;
+  white-space: pre;
+}
+.hook__ask.is-now p span {
+  animation: hook-word 0.7s var(--ease) both;
+  animation-delay: calc(0.2s + var(--w) * 0.05s);
+}
+@keyframes hook-word {
+  from {
+    opacity: 0;
+    translate: 0 0.7em;
+    filter: blur(6px);
+  }
+}
+
+/* ---------- 3D 얼굴: 돌며 튀어나오고, 둥실거리고, 마우스 쪽을 본다 ---------- */
+.hook__face {
+  position: relative;
+  display: inline-block;
+  width: clamp(150px, 17vw, 230px);
+  aspect-ratio: 1;
+  transform-style: preserve-3d;
+}
+.hook__face img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotateY(calc(var(--mx) * 22deg)) rotateX(calc(var(--my) * -16deg));
+  filter: drop-shadow(0 22px 22px rgba(76, 29, 149, 0.28));
+  animation: hook-bob 4s ease-in-out infinite;
+  transition: transform 0.4s var(--ease);
+}
+.hook__face > i {
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: -14px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(46, 16, 101, 0.22);
+  filter: blur(6px);
+  animation: hook-shade 4s ease-in-out infinite;
+}
+.hook__ask.is-now .hook__face,
+.hook.is-answer .hook__face--cool {
+  animation: hook-pop 1s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+@keyframes hook-pop {
+  from {
+    transform: rotateY(-200deg) scale(0.2);
+    opacity: 0;
+  }
+  60% {
+    opacity: 1;
+  }
+}
+@keyframes hook-bob {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: -5deg;
+  }
+  50% {
+    translate: 0 -16px;
+    rotate: 5deg;
+  }
+}
+@keyframes hook-shade {
+  0%,
+  100% {
+    scale: 1 1;
+    opacity: 1;
+  }
+  50% {
+    scale: 0.7 1;
+    opacity: 0.5;
+  }
+}
+
+/* ---------- 쌓이는 것들: 쪽지가 위에서 떨어지고 한 문장 ---------- */
+.hook__pile {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hook__pile ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hook__pile li {
+  position: absolute;
+  padding: 14px 24px;
+  border: 1.5px solid var(--edge);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 6px 6px 0 rgba(16, 24, 40, 0.16);
+  font-size: clamp(16px, 1.7vw, 24px);
+  font-weight: 800;
+  color: var(--ink-2);
+  white-space: nowrap;
+  opacity: 0;
+  translate: 0 -70svh;
+  rotate: calc((var(--i) - 2.5) * 14deg);
+  transition:
+    translate 0.9s cubic-bezier(0.3, 1.35, 0.5, 1),
+    rotate 0.9s var(--ease),
+    opacity 0.4s,
+    scale 0.7s var(--ease),
+    filter 0.7s;
+  transition-delay: calc(var(--i) * 0.08s);
+}
+.hook__pile li:nth-child(1) {
+  left: 9%;
+  top: 20%;
+}
+.hook__pile li:nth-child(2) {
+  right: 10%;
+  top: 17%;
+}
+.hook__pile li:nth-child(3) {
+  left: 15%;
+  top: 70%;
+}
+.hook__pile li:nth-child(4) {
+  right: 12%;
+  top: 72%;
+}
+.hook__pile li:nth-child(5) {
+  left: 36%;
+  top: 12%;
+}
+.hook__pile li:nth-child(6) {
+  left: 52%;
+  top: 82%;
+}
+.hook.is-pile .hook__pile li {
+  opacity: 1;
+  translate: 0 0;
+  rotate: calc((var(--i) - 2.5) * 3deg);
+  animation: hook-drift 5s ease-in-out infinite;
+  animation-delay: calc(1s + var(--i) * -0.8s);
+}
+.hook.is-answer .hook__pile li {
+  opacity: 0;
+  translate: 0 0;
+  scale: 1.6;
+  filter: blur(10px);
+  transition-delay: 0s;
+}
+@keyframes hook-drift {
+  50% {
+    translate: 0 -10px;
+  }
+}
+.hook__line {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(980px, 90vw);
+  margin: 0;
+  text-align: center;
+  font-size: clamp(24px, 3.4vw, 50px);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.035em;
+  color: var(--ink-2);
+  word-break: keep-all;
+  opacity: 0;
+  translate: -50% -30%;
+  transition:
+    opacity 0.6s,
+    translate 0.8s var(--ease);
+}
+.hook__line strong {
+  color: var(--ink);
+  font-weight: 800;
+  background: linear-gradient(transparent 60%, #ddd6fe 60%) no-repeat;
+  background-size: 0% 100%;
+  transition: background-size 0.8s var(--ease) 0.6s;
+}
+.hook.is-pile .hook__line {
+  opacity: 1;
+  translate: -50% -50%;
+  transition-delay: 0.35s;
+}
+.hook.is-pile .hook__line strong {
+  background-size: 100% 100%;
+}
+.hook.is-answer .hook__line {
+  opacity: 0;
+  translate: -50% -80%;
+}
+
+/* ---------- 다시노트 ---------- */
+.hook__answer {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: min(820px, 90vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  translate: -50% -50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+.hook.is-answer .hook__answer {
+  opacity: 1;
+}
+.hook__face--cool {
+  width: clamp(120px, 12vw, 170px);
+}
+.hook__then {
+  margin: 18px 0 0;
+  font-size: clamp(17px, 1.6vw, 22px);
+  font-weight: 800;
+  color: var(--violet-2);
+}
+.hook__name {
+  margin: 4px 0 0;
+  font-size: clamp(76px, 13vw, 190px);
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+}
+.hook__name span {
+  display: inline-block;
+  padding-bottom: 0.06em;
+  background: linear-gradient(100deg, #7c3aed, #e5195e 55%, #f7931e);
+  background-size: 400% 100%;
+  background-position: calc(var(--w) * 33%) 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.hook.is-answer .hook__name span {
+  animation: hook-letter 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  animation-delay: calc(0.3s + var(--w) * 0.09s);
+}
+@keyframes hook-letter {
+  from {
+    opacity: 0;
+    translate: 0 0.6em;
+    rotate: x 90deg;
+  }
+}
+.hook__what {
+  margin: 14px 0 0;
+  max-width: 620px;
+  font-size: clamp(17px, 1.6vw, 21px);
+  line-height: 1.6;
+  color: var(--ink-2);
+  word-break: keep-all;
+}
+.hook__what b {
+  color: var(--ink);
+}
+.hook.is-answer .hook__then,
+.hook.is-answer .hook__what {
+  animation: hook-word 0.8s var(--ease) both;
+  animation-delay: 0.2s;
+}
+.hook.is-answer .hook__what {
+  animation-delay: 0.75s;
+}
+
+/* ---------- 진행 점, 스크롤 안내, 건너뛰기 ---------- */
+.hook__dots {
+  position: absolute;
+  right: clamp(16px, 3vw, 40px);
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  gap: 12px;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.hook.is-asks .hook__dots {
+  opacity: 1;
+}
+.hook__dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(16, 24, 40, 0.16);
+  transition:
+    background 0.3s,
+    scale 0.3s var(--ease);
+}
+.hook__dots i.on {
+  background: var(--violet-2);
+  scale: 1.3;
+}
+.hook__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  translate: -50% 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-3, #667085);
+  transition: opacity 0.4s;
+}
+.hook:not(.is-intro) .hook__hint {
+  opacity: 0;
+}
+.hook__mouse {
+  position: relative;
+  width: 24px;
+  height: 38px;
+  border: 2px solid currentColor;
+  border-radius: 14px;
+}
+.hook__mouse::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 7px;
+  width: 4px;
+  height: 8px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: hook-wheel 1.6s ease-in-out infinite;
+}
+@keyframes hook-wheel {
+  70% {
+    translate: 0 10px;
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.hook__skip {
+  position: absolute;
+  right: clamp(16px, 3vw, 40px);
+  bottom: 30px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition:
+    translate 0.2s var(--ease),
+    background 0.2s;
+}
+.hook__skip:hover {
+  translate: 0 -2px;
+  background: #fff;
+}
+
+/* ---------- 다음 섹션이 위로 올라와 훅을 덮는다 ---------- */
+#start {
+  z-index: 2;
+  margin-top: -100svh;
+  background: #fff;
+  border-radius: 36px 36px 0 0;
+  box-shadow: 0 -30px 70px rgba(46, 16, 101, 0.16);
+}
+
+@media (max-width: 720px) {
+  .hook__ask {
+    --s: 0.3;
+    top: 52%;
+  }
+  .hook__ask:nth-child(1),
+  .hook__ask:nth-child(3),
+  .hook__ask:nth-child(5) {
+    --cx: -26vw;
+  }
+  .hook__ask:nth-child(2),
+  .hook__ask:nth-child(4),
+  .hook__ask:nth-child(6) {
+    --cx: 26vw;
+  }
+  .hook__ask:nth-child(1),
+  .hook__ask:nth-child(2) {
+    --cy: -28svh;
+  }
+  .hook__ask:nth-child(3),
+  .hook__ask:nth-child(4) {
+    --cy: 27svh;
+  }
+  .hook__ask:nth-child(5),
+  .hook__ask:nth-child(6) {
+    --cy: 38svh;
+  }
+  .hook.is-asks .hook__head {
+    translate: -50% calc(-50svh + 70px);
+    scale: 0.55;
+  }
+  .hook__pile li:nth-child(5) {
+    left: 8%;
+    top: 30%;
+  }
+  .hook__pile li:nth-child(6) {
+    left: 30%;
+    top: 84%;
+  }
+  .hook__dots {
+    right: 10px;
+  }
+  .hook__skip {
+    bottom: 20px;
+  }
+  #start {
+    border-radius: 24px 24px 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hook__bg i,
+  .hook__face img,
+  .hook__face > i,
+  .hook__pile li,
+  .hook__mouse::after {
+    animation: none !important;
+  }
+}
+
+/* 훅 다듬기: 넓은 화면에선 제목 한 줄, 위로 올라간 제목과 얼굴이 겹치지 않게 */
+@media (min-width: 900px) {
+  .hook__head {
+    width: 96vw;
+  }
+  .hook__title {
+    white-space: nowrap;
+    font-size: clamp(44px, 5.6vw, 88px);
+  }
+  .hook.is-asks .hook__head {
+    translate: -50% calc(-50svh + 70px);
+    scale: 0.36;
+  }
+  .hook__ask:nth-child(1),
+  .hook__ask:nth-child(3) {
+    --cx: -33vw;
+  }
+  .hook__ask:nth-child(2),
+  .hook__ask:nth-child(4) {
+    --cx: 33vw;
+  }
+  .hook__ask {
+    top: 56%;
+  }
+}
+@media (max-width: 720px) {
+  .hook.is-asks .hook__kicker {
+    opacity: 0;
+  }
+  .hook.is-asks .hook__head {
+    translate: -50% calc(-50svh + 40px);
+    scale: 0.5;
+  }
+  .hook__ask:nth-child(1),
+  .hook__ask:nth-child(2) {
+    --cy: -23svh;
+  }
+  .hook__pile li:nth-child(3) {
+    left: 6%;
+    top: 66%;
+  }
+  .hook__pile li:nth-child(4) {
+    right: 6%;
+    top: 76%;
+  }
+  .hook__pile li:nth-child(6) {
+    left: 14%;
+    top: 87%;
+  }
+}
+
+/* 이름: 큰 dasi + 작은 note */
+.hook__name {
+  font-family: var(--font-display, inherit);
+  letter-spacing: -0.06em;
+  white-space: nowrap;
+}
+.hook__name small {
+  display: inline-block;
+  margin-left: 0.06em;
+  font-size: 0.34em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.hook.is-answer .hook__name small {
+  animation: hook-letter 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  animation-delay: 0.75s;
+}
+
+/* 훅 첫 화면: 큰 제목을 화면 세로 가운데에, 머리말은 상자 없이 보라 글자로 */
+.hook__head {
+  translate: -50% -50%;
+}
+.hook.is-intro .hook__head {
+  animation-name: hook-rise-c;
+}
+@keyframes hook-rise-c {
+  from {
+    opacity: 0;
+    translate: -50% -20%;
+  }
+}
+.hook__kicker {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  translate: -50% 0;
+  margin-bottom: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: clamp(16px, 1.5vw, 22px);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.hook__title {
+  margin: 0;
+}
+/* 훅은 위 메뉴 막대 밑으로 밀어 넣어, 처음부터 화면에 붙은 상태로 시작한다.
+   제목은 메뉴 막대를 뺀 보이는 영역의 가운데 */
+.hook {
+  margin-top: -69px;
+}
+.hook__head {
+  top: calc(50% + 34px);
+}
+
+/* 앱 화면 섹션(#start): 제목 → 설명이 왼쪽에 차례로, 받기 버튼은 오른쪽 아래.
+   훅을 덮고 나면 메뉴 막대 밑에 붙으므로 위 여백을 넉넉히 */
+#start .hero__in {
+  padding-top: calc(69px + clamp(40px, 8vh, 88px));
+}
+#start .hero__lede {
+  margin-top: 22px;
+  max-width: 620px;
+}
+#start .hero__side {
+  align-self: end;
+  justify-self: end;
+}
+#start .hero__actions {
+  margin-top: 0;
+}
+@media (max-width: 960px) {
+  #start .hero__side {
+    justify-self: start;
   }
 }

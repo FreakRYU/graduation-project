@@ -1,4 +1,5 @@
 import Features from "@/components/Features";
+import Hook from "@/components/Hook";
 import Flow from "@/components/Flow";
 import Gateway from "@/components/Gateway";
 import Pipeline from "@/components/Pipeline";
@@ -81,20 +82,22 @@ export default function Page() {
       </header>
 
       <main id="main">
-        <section className="hero hero--shot" data-enter>
+        <Hook />
+
+        <section id="start" className="hero hero--shot">
           <SecBg kind="silk" />
           <div className="wrap hero__in">
             <div className="hero__text">
               <p className="hero__series">
-                강의 노트 데스크톱 앱 <span>Windows · v{site.version}</span>
+                다시노트 · 무료 강의 노트 앱 <span>Windows · v{site.version}</span>
               </p>
-              <h1>강의 녹음을 시간대별 노트로 만드는 Windows 앱</h1>
+              <h1>수업을 다시 생생하게 들려주는, 시간대별 강의 노트</h1>
+              <p className="hero__lede">
+                녹음 파일과 강의 PDF를 넣으면 주제가 바뀌는 곳마다 나눠서, 키워드가 아니라 줄글로 정리해요. 구간마다 몇
+                분에 나온 이야기인지, 그때 띄운 슬라이드가 무엇인지 함께 붙어서 모르는 곳만 골라 다시 들을 수 있어요.
+              </p>
             </div>
             <div className="hero__side">
-              <p className="hero__lede">
-                녹음 파일과 강의 PDF를 넣으면 수업 주제가 바뀌는 지점마다 나눠서 정리해 줘요. 나눈 부분마다 몇 분에 나온
-                얘기인지, 그때 어떤 슬라이드를 보고 있었는지가 함께 붙어요.
-              </p>
               <div className="hero__actions">
                 <Download />
                 <a className="btn btn--line" href="#features">
@@ -353,7 +356,7 @@ export default function Page() {
           </span>
           <span className="foot__oss">
             사용한 오픈소스: Whisper·faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), freellmapi
-            (MIT), Pretendard (OFL) · AI 로고: LobeHub Icons (MIT), freellmapi (MIT). 각 로고는 해당 회사의 상표예요.
+            (MIT), Pretendard (OFL) · 3D 얼굴: Microsoft Fluent Emoji (MIT) · AI 로고: LobeHub Icons (MIT), freellmapi (MIT). 각 로고는 해당 회사의 상표예요.
           </span>
         </div>
       </footer>

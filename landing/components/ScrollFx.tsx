@@ -11,6 +11,10 @@ import { useEffect } from "react";
 type Mark = [selector: string, kind: string, stagger?: boolean];
 
 const marks: Mark[] = [
+  [".hero__text > *, .hero__side > *", "up", true],
+  [".turn__piles li", "up", true],
+  [".turn__line", "up"],
+  [".turn__answer > *", "up", true],
   [".sec__head > *", "up", true],
   [".feat__tabs", "up"],
   [".feat__panel:not([hidden])", "zoom"],
@@ -37,7 +41,7 @@ export default function ScrollFx() {
     for (const [sel, kind, stagger] of marks) {
       const groups = new Map<Element | null, HTMLElement[]>();
       document.querySelectorAll<HTMLElement>(`main ${sel}`).forEach((el) => {
-        if (seen.has(el) || el.closest(".hero")) return;
+        if (seen.has(el)) return;
         seen.add(el);
         const list = groups.get(el.parentElement) ?? [];
         list.push(el);
