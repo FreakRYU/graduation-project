@@ -80,7 +80,7 @@ def test_note_rules_latex_br_bold():
           "| 항목 | 설명 |\n|---|---|\n| 특징 | 장점<br>단점 |")
     errors = check_markdown(md, section_body=True)
     joined = " ".join(errors)
-    assert "LaTeX" in joined and "<br>" in joined and "볼드" in joined
+    assert "화살표" in joined and "<br>" in joined and "볼드" in joined
     fixed = autofix_markdown(md, section_body=True)
     assert "↑" in fixed and "$" not in fixed
     assert "**크기**(Size)" in fixed and '"**주소**"' in fixed
@@ -124,3 +124,37 @@ def test_fix_is_better_rejects_worse_rewrites():
     assert not fix_is_better(good, good + "\n- 덧붙임", ["e1"], ["e1"])  # 오류가 줄지 않음
     assert not fix_is_better(good, "", ["e1"], [])
     assert fix_is_better(good, good + "\n- 덧붙임", ["e1", "e2"], [])
+
+
+def test_bulletize_restores_missing_subheadings():
+    from app.notes.checks import bulletize
+    md = ("시스템 모델\n시스템 모델: 자원 관계를 수식화한 모델\n- 시스템은 리소스를 가짐\n\n"
+          "데드락 발생 필요 조건 4가지\n데드락 발생을 위해 다음 4가지 조건이 동시에 만족되어야 함 (강조)\n1. 상호 배제\n"
+          "마지막 줄")
+    out = bulletize(md).splitlines()
+    assert out[0] == "### 시스템 모델"
+    assert out[1] == "- 시스템 모델: 자원 관계를 수식화한 모델"
+    assert "### 데드락 발생 필요 조건 4가지" in out
+    assert "- 데드락 발생을 위해 다음 4가지 조건이 동시에 만족되어야 함 (강조)" in out
+    assert out[-1] == "- 마지막 줄"            # 뒤에 내용이 없으면 소제목이 아니다
+
+
+def test_mathify_converts_only_clear_variables():
+    from app.notes.checks import mathify
+    md = ("- 스레드 집합 {T1, T2, ..., Tn}이 있을 때\n1. 첫 스레드(Ti)\n2. 다음 스레드(Ti+1)\n"
+          "- T0: 5개 사용, R1: 1개 인스턴스, P0가 wait(S), CPU 4개, 10:16, 65.2점\n- `T1 code` 와 $x$")
+    out = mathify(md).splitlines()
+    assert out[0] == r"- 스레드 집합 $\{T_1, T_2, \dots, T_n\}$이 있을 때"
+    assert out[1] == "1. 첫 스레드($T_i$)" and out[2] == "2. 다음 스레드($T_{i+1}$)"
+    assert out[3] == "- $T_0$: 5개 사용, R1: 1개 인스턴스, P0가 wait(S), CPU 4개, 10:16, 65.2점"
+    assert out[4] == "- `T1 code` 와 $x$"
+    # 번호로만 부르는 이름표는 그대로
+    assert mathify("- P0, P1 프로세스와 R1, R2 자원") == "- P0, P1 프로세스와 R1, R2 자원"
+
+
+def test_math_allowed_but_arrow_only_math_and_bare_commands_flagged():
+    from app.notes.checks import autofix_markdown, check_markdown
+    assert check_markdown(r"- $f = \frac{1}{T}$ 와 $T_i$", section_body=True) == []
+    errs = check_markdown(r"- A $\rightarrow$ B, 밖 \leq 3", section_body=True)
+    assert len(errs) == 2
+    assert autofix_markdown(r"- A $\rightarrow$ B, $f = \frac{1}{T}$, 밖 \leq 3") == r"- A → B, $f = \frac{1}{T}$, 밖 ≤ 3"

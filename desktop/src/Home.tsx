@@ -38,7 +38,8 @@ export function Icon({
     | "audio"
     | "trash"
     | "play"
-    | "pause";
+    | "pause"
+    | "copy";
 }) {
   const d = {
     plus: "M10 4v12M4 10h12",
@@ -53,6 +54,7 @@ export function Icon({
     trash: "M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10",
     play: "M7 4.5v11l8.5-5.5Z",
     pause: "M7.5 5v10M12.5 5v10",
+    copy: "M7 7h9v9H7ZM4 13V4h9",
   }[name];
   return (
     <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">

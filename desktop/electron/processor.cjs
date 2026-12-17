@@ -10,6 +10,21 @@ const { EventEmitter } = require("node:events");
 
 const POLL_MS = 2000;
 
+/**
+ * 한 슬라이드는 한 구간에만. 예전 엔진은 구간 경계에 걸친 슬라이드를 양쪽 구간에 모두 넣었다.
+ * 그 쪽이 가장 오래 띄워져 있던 구간에만 남긴다 (구간마다 슬라이드 시각은 그 구간 안으로 잘려 있다).
+ */
+function onePlacePerSlide(note) {
+  const owner = new Map();
+  for (const s of note.sections)
+    for (const x of s.slides) {
+      const dur = x.endSec - x.startSec;
+      if (!owner.has(x.page) || dur > owner.get(x.page).dur) owner.set(x.page, { dur, ord: s.ord });
+    }
+  for (const s of note.sections) s.slides = s.slides.filter((x) => owner.get(x.page).ord === s.ord);
+  return note;
+}
+
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -264,7 +279,7 @@ class Processor extends EventEmitter {
     const n = await this.api("GET", `/api/lectures/${l.server.lectureId}/note`);
     const base = this.o.serverUrl();
     const abs = (u) => (u && u.startsWith("/") ? base + u : u || null);
-    return {
+    return onePlacePerSlide({
       summaryMd: n.summaryMd || "",
       figureMode: n.figureMode,
       sections: (n.sections || []).map((s) => ({
@@ -276,7 +291,7 @@ class Processor extends EventEmitter {
         figureUrl: abs(s.figureUrl),
         slides: (s.slides || []).map((x) => ({ page: x.page, startSec: x.startSec, endSec: x.endSec, imageUrl: abs(x.imageUrl) })),
       })),
-    };
+    });
   }
 
   async transcript(id) {

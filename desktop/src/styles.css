@@ -2941,7 +2941,7 @@ em.soft {
   background: #fcfbff;
 }
 .nedit__text {
-  min-height: 3em;
+  min-height: 1.6em;
   padding: 8px 10px;
   margin: 0 -10px;
   border: 1px dashed transparent;
@@ -2954,15 +2954,20 @@ em.soft {
   gap: 10px;
   margin: 4px 0 16px;
   padding: 8px;
-  border: 1.5px dashed #d0d5dd;
+  /* 평소엔 테두리를 숨겨 소제목 → 슬라이드 → 내용이 한 글처럼 읽히게. 올리거나 끌어 올 때만 보인다 */
+  border: 1.5px dashed transparent;
   border-radius: 10px;
   transition: border-color 0.15s, background 0.15s;
+}
+.nedit__media:hover {
+  border-color: #d0d5dd;
 }
 .nedit__media.is-over {
   border-color: var(--violet-2);
   background: #f6f3ff;
 }
 .nedit__media.is-empty {
+  border-color: #d0d5dd;
   grid-template-columns: 1fr;
 }
 .nedit__tile {
@@ -3733,4 +3738,534 @@ details.nsec--summary:not([open]) {
   background: #fef3f2;
   color: #b42318;
   font-size: 14px;
+}
+
+/* 고치기: 글 조각 둘레 상자는 소제목과 그 아래 슬라이드를 갈라 보이게 하므로 그리지 않는다.
+   쓰는 중인 조각은 왼쪽 막대로만 알린다. 조각 끝 소제목은 아래 슬라이드에 붙여 한 묶음으로 보이게 한다 */
+.nedit__text,
+.nedit__text:hover {
+  border-color: transparent;
+}
+.nedit__text:focus {
+  border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--violet-2);
+}
+.nedit__text > :last-child {
+  margin-bottom: 0;
+}
+.nedit__text > h3:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.nedit__textwrap + .nedit__media {
+  margin-top: 6px;
+}
+.nedit__media + .nedit__textwrap {
+  margin-top: 2px;
+}
+.nedit__media:not(.is-empty):not(.is-over) {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* 고치기: 소제목 하나 = 점선 묶음 하나 (소제목 → 그 아래 그림 → 내용) */
+.nedit__block {
+  margin: 0 -16px 14px;
+  padding: 2px 16px 10px;
+  border: 1.5px dashed #d0d5dd;
+  border-radius: 12px;
+  transition: border-color 0.15s;
+}
+.nedit__block:focus-within,
+.nedit__block:hover {
+  border-color: #b9a9ff;
+}
+.nedit__lead {
+  margin-bottom: 14px;
+}
+.nedit__block .nedit__media {
+  margin-bottom: 6px;
+}
+
+/* 고치기에서도 슬라이드를 보기 화면처럼 노트 폭으로 크게 (한 줄에 하나) */
+.nedit__media {
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.nedit__tile img {
+  height: auto;
+  aspect-ratio: auto 16 / 9;
+}
+.nedit__tile:hover {
+  transform: none;
+}
+.nedit__tile.is-before::before,
+.nedit__tile.is-after::after {
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 4px;
+}
+.nedit__tile.is-before::before {
+  top: 0;
+  bottom: auto;
+}
+.nedit__tile.is-after::after {
+  top: auto;
+  bottom: 0;
+}
+.nedit__tileacts {
+  top: 10px;
+  right: 10px;
+  gap: 4px;
+}
+.nedit__tileacts button {
+  width: 32px;
+  height: 32px;
+  font-size: 18px;
+}
+
+/* 수식 (KaTeX MathML) */
+.nmath math {
+  font-size: 1.08em;
+}
+.nmath--block {
+  margin: 0.7em 0;
+  text-align: center;
+  overflow-x: auto;
+}
+.nedit__text .nmath {
+  border-radius: 4px;
+  padding: 0 2px;
+  background: #f6f3ff;
+  cursor: default;
+}
+
+/* 슬라이드 고르기·복사 */
+.nedit__tile:focus {
+  outline: none;
+}
+.nedit__tile.is-picked,
+.nedit__tile:focus-visible {
+  box-shadow: 0 0 0 3px var(--violet);
+}
+.nedit__tile.is-picked .nedit__tileacts {
+  opacity: 1;
+}
+.nedit__tip {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f6f3ff;
+  color: #4b3a99;
+  font-size: 14px;
+}
+
+/* 노트 보기: 고치기·마크다운·노션 단추가 스크롤해도 위에 따라온다 */
+.nview__headacts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.nfloat {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  margin-right: calc(-1 * clamp(20px, 4vw, 44px) + 12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s;
+}
+.nfloat.is-on {
+  opacity: 1;
+}
+.nfloat.is-on .nfloat__acts {
+  pointer-events: auto;
+}
+.nfloat__acts {
+  display: flex;
+  gap: 8px;
+  height: max-content;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(14, 12, 20, 0.92);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.28);
+}
+.nfloat__acts .btn,
+.nside-col__acts .btn {
+  padding: 0 16px;
+}
+.nside-col {
+  display: none;
+}
+@media (min-width: 1480px) {
+  .nside-col {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .nside-col__acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nside-col .nside {
+    position: static;
+    max-height: calc(100vh - 200px);
+  }
+  /* 받아쓴 글을 옆에 펴 두면 단추는 그 위 칸에만 둔다 */
+  .nview:has(.nside-col) .nview__headacts,
+  .nview:has(.nside-col) .nfloat {
+    display: none;
+  }
+}
+/* 받아쓴 글 위 단추는 줄바꿈 없이 한 줄로 */
+@media (min-width: 1480px) {
+  .nside-col__acts {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .nside-col__acts .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .nside-col__acts .btn .icon {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+/* 고치기: 글 칸은 막대·배경 없이, 소제목 묶음 점선 상자만 보인다 */
+.nedit__text:focus,
+.nedit__text:hover {
+  box-shadow: none;
+  background: transparent;
+  border-color: transparent;
+}
+
+/* 줄 전체가 굵은 목록 줄은 • · 1. 기호도 굵고 진하게 */
+.prose li.is-bold::marker {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+/* 섹션 머리: 시간과 대제목을 보라색 상자 하나에 */
+.nsec__head {
+  margin: 0 0 18px;
+  padding: 14px 20px 16px;
+  border-radius: 16px;
+  background: #f4f0ff;
+}
+.nsec .nsec__head h2 {
+  margin: 8px 0 0;
+  font-size: 30px;
+  line-height: 1.25;
+  color: #2e1065;
+}
+.nsec__head .nsec__time {
+  margin: 0;
+}
+.nsec__head button.nsec__time {
+  background: #fff;
+}
+.nsec__head button.nsec__time:hover {
+  background: #e9e1ff;
+}
+.nsec__head .nedit__title {
+  margin-top: 6px;
+  font-size: 28px;
+  color: #2e1065;
+}
+/* 시간과 대제목을 한 줄에: [▶ 55:42 – 1:02:29] 제목 */
+.nsec__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+}
+.nsec__head .nsec__time {
+  flex: none;
+}
+.nsec .nsec__head h2 {
+  margin: 0;
+  font-size: 26px;
+}
+.nsec__head .nedit__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 24px;
+}
+.nsec__head {
+  align-items: baseline;
+}
+/* 섹션 머리: 보라색 상자에 시간·대제목을 흰 글씨로. 대제목은 21px 를 넘지 않는다 */
+.nsec__head {
+  background: var(--violet);
+  padding: 12px 18px;
+}
+.nsec .nsec__head h2,
+.nsec__head .nedit__title {
+  font-size: 21px;
+  color: #fff;
+}
+.nsec__head .nsec__time,
+.nsec__head button.nsec__time {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.nsec__head button.nsec__time:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.nsec__head .nedit__title:hover {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+.nsec__head .nedit__title:focus {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: #fff;
+}
+
+/* 소제목: 왼쪽 노란 막대 + 연한 각진 상자 */
+.npaper .prose h3,
+.nedit .prose h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px 7px 14px;
+  border-left: 5px solid #f5b800;
+  border-radius: 2px;
+  background: #fff8db;
+  color: #3d2e00;
+  font-size: 19px;
+}
+.nedit .prose h3 {
+  display: block;
+}
+
+/* 소제목 시각 칩: 누르면 그 시각부터 재생, '시각 바꾸기'로 직접 고른다 */
+.npaper .prose h3 {
+  cursor: pointer;
+}
+.nh3time {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font: 600 13px var(--font);
+  user-select: none;
+}
+.nh3time button {
+  border: 0;
+  border-radius: 2px;
+  padding: 3px 8px;
+  cursor: pointer;
+  font: inherit;
+}
+.nh3time__play {
+  background: #f5b800;
+  color: #3d2e00;
+  font-variant-numeric: tabular-nums;
+}
+.nh3time.is-auto .nh3time__play {
+  background: transparent;
+  color: #8a6d00;
+  box-shadow: inset 0 0 0 1px #f0d36b;
+}
+.nh3time__play:hover {
+  filter: brightness(0.95);
+}
+.nh3time__edit {
+  background: transparent;
+  color: #8a6d00;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.npaper .prose h3:hover .nh3time__edit,
+.nh3time__edit:focus-visible {
+  opacity: 1;
+}
+.nh3time__edit:hover {
+  background: #fdebb0;
+}
+.htpick__back {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.htpick {
+  position: fixed;
+  z-index: 91;
+  width: 320px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff;
+  color: #101828;
+  box-shadow: 0 16px 40px rgba(16, 24, 40, 0.28);
+}
+.htpick__head {
+  font-weight: 700;
+  font-size: 15px;
+}
+.htpick__sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #667085;
+}
+.htpick__row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.htpick__row input {
+  width: 96px;
+  padding: 8px 10px;
+  border: 1.5px solid #d0d5dd;
+  border-radius: 8px;
+  font: 600 16px var(--font);
+  font-variant-numeric: tabular-nums;
+  color: #101828;
+  background: #fff;
+}
+.htpick__row input:focus {
+  outline: none;
+  border-color: var(--violet);
+}
+.htpick .btn--line {
+  color: #344054;
+  border-color: #d0d5dd;
+  background: #fff;
+  font-size: 13px;
+  padding: 0 10px;
+}
+.htpick__err {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: #b42318;
+}
+.htpick__acts {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.htpick__acts .btn--text {
+  margin-right: auto;
+  color: #6d28d9;
+  font-size: 13px;
+  padding: 0;
+}
+/* 노트 종이 안의 단추 글자색(어두움)을 받지 않게: 떠 있는 단추 줄은 흰 글씨 */
+.nfloat__acts .btn {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.nfloat__acts .btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+/* 소제목 시각 고르기: 저장은 보라색 */
+.htpick__acts .btn:not(.btn--line) {
+  background: var(--violet);
+  color: #fff;
+}
+
+/* 소제목: 노란 막대 없이 둥근 연노랑 상자, 시각 칩은 상자 안 오른쪽 끝 */
+.npaper .prose h3,
+.nedit .prose h3 {
+  border-left: 0;
+  border-radius: 10px;
+  padding: 8px 10px 8px 14px;
+}
+.nh3time {
+  margin-left: auto;
+}
+.nh3time button {
+  border-radius: 999px;
+}
+/* 시각 칩이 상자 오른쪽 끝에 오도록, 숨은 '시각 바꾸기'는 칩 왼쪽에 둔다 */
+.nh3time__edit {
+  order: -1;
+}
+
+/* 왼쪽 목차는 화면 세로 가운데에 (목차가 길면 위부터 스크롤) */
+.ntoc {
+  height: calc(100vh - 140px);
+  justify-content: safe center;
+}
+.ntoc {
+  height: auto;
+  top: var(--toc-top, 0px);
+}
+
+/* 왼쪽 목차: 더 넓게, 줄 사이 넉넉하게 */
+.nlayout {
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+.ntoc {
+  gap: 6px;
+  max-height: calc(100vh - 80px);
+}
+.ntoc button {
+  grid-template-columns: 54px 1fr;
+  gap: 10px;
+  padding: 12px 12px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+@media (min-width: 1480px) {
+  .page--wide > .nview:has(.nlayout.has-side) {
+    max-width: 1760px;
+  }
+  .nlayout.has-side {
+    grid-template-columns: 270px minmax(0, 1fr) clamp(300px, 22vw, 380px);
+  }
+}
+@media (max-width: 860px) {
+  .nlayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* '정리한 AI'는 제목 오른쪽에 작고 조용하게 */
+.nview__titlerow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.nview__titlerow h1 {
+  margin: 0;
+}
+.nview__titlerow .nview__by {
+  margin-top: 4px;
+  padding: 4px 12px 4px 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.nview__titlerow .nview__by > span:first-child {
+  color: var(--ink-3);
+  font-weight: 600;
+  border-right-color: rgba(255, 255, 255, 0.16);
+}
+.nview__titlerow .mstack__text {
+  color: var(--ink-2, #c9cbd6);
+}
+
+/* 소제목 시각 고르는 중: 받아쓴 글 칸은 위에 올려 눌러서 시각을 고를 수 있게 */
+.is-htpick .nside {
+  z-index: 95;
+}
+.is-htpick .nside__list button:hover time {
+  color: #fff;
+  text-decoration: underline;
 }

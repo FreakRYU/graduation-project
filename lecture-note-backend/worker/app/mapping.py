@@ -97,7 +97,7 @@ def map_slides(lines: list[dict], pages: list[dict], embedder, window_sec: float
 
 
 def slides_for_time(mapping: list[dict], start_sec: float, end_sec: float, *, limit: int = 8,
-                    min_sec: float = 20.0) -> list[dict]:
+                    min_sec: float = 20.0, with_dur: bool = False) -> list[dict]:
     """구간(시각 범위)에 띄워져 있던 슬라이드를 처음 나온 시각 순서로 돌려준다: [{"page","start","end"}].
 
     mapping 은 map_slides 결과 또는 노트 meta 에 저장된 [{"start","page"}] (end 가 없으면 다음 창 시작으로 본다).
@@ -128,7 +128,24 @@ def slides_for_time(mapping: list[dict], start_sec: float, end_sec: float, *, li
     if len(out) > limit:
         keep = {id(f) for f in sorted(out, key=lambda f: -f["dur"])[:limit]}
         out = [f for f in out if id(f) in keep]
-    return [{k: f[k] for k in ("page", "start", "end")} for f in out]
+    keys = ("page", "start", "end", "dur") if with_dur else ("page", "start", "end")
+    return [{k: f[k] for k in keys} for f in out]
+
+
+def assign_slides(mapping: list[dict], secs: list[dict], **kw) -> list[list[dict]]:
+    """구간마다 슬라이드를 고르되, 한 쪽은 한 구간에만 둔다.
+
+    구간 경계에 걸쳐 띄워진 슬라이드는 양쪽 구간에 모두 잡히므로, 그 쪽이 가장 오래 띄워져 있던 구간에만 남긴다.
+    secs 는 [{"start_sec", "end_sec"}], 돌려주는 값은 구간 순서대로의 슬라이드 목록이다.
+    """
+    per = [slides_for_time(mapping, s["start_sec"], s["end_sec"], with_dur=True, **kw) for s in secs]
+    owner: dict[int, tuple[float, int]] = {}
+    for i, slides in enumerate(per):
+        for f in slides:
+            if f["page"] not in owner or f["dur"] > owner[f["page"]][0]:
+                owner[f["page"]] = (f["dur"], i)
+    return [[{k: f[k] for k in ("page", "start", "end")} for f in slides if owner[f["page"]][1] == i]
+            for i, slides in enumerate(per)]
 
 
 def pages_for_range(mapping: list[dict], first_line: int, last_line: int, limit: int = 4) -> list[int]:

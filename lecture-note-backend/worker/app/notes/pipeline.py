@@ -23,11 +23,11 @@ from typing import Callable
 from ..figures import TOOLS as FIGURE_TOOLS
 from ..figures import FigureError, render_figure
 from ..llm import LLM, LLMError, parse_json
-from ..mapping import pages_for_range, slides_for_time
+from ..mapping import assign_slides, pages_for_range
 from ..textproc import fmt_hms, parse_hms
 from . import prompts
 from .signals import figure_signals
-from .checks import (autofix_markdown, bulletize, fix_is_better, check_markdown, check_svg, fixed_sections, merge_short_tail,
+from .checks import (autofix_markdown, bulletize, fix_is_better, mathify, check_markdown, check_svg, fixed_sections, merge_short_tail,
                      repair_sections, strip_outer_fence, validate_sections)
 
 log = logging.getLogger(__name__)
@@ -231,11 +231,13 @@ class NotePipeline:
                 md = await self._chat("section", system, user, ctx)
             done += 1
             self.on_stage("sections", done / len(secs))
-            return {**sec, "pages": pages, "slides": slides_for_time(ctx.mapping, sec["start_sec"], sec["end_sec"]),
-                    "markdown": strip_outer_fence(md)}
+            return {**sec, "pages": pages, "markdown": strip_outer_fence(md)}
 
         self.on_stage("sections", 0.0)
-        return list(await asyncio.gather(*(one(s) for s in secs)))
+        out = list(await asyncio.gather(*(one(s) for s in secs)))
+        for s, slides in zip(out, assign_slides(ctx.mapping, out)):
+            s["slides"] = slides
+        return out
 
     async def write_single(self, ctx: NoteContext) -> list[dict]:
         self.on_stage("sections", 0.0)
@@ -247,7 +249,8 @@ class NotePipeline:
             raise LLMError("single 모드 출력에서 '## [시작 ~ 끝] 제목' 형식의 섹션을 찾지 못했습니다")
         for s in secs:
             s["pages"] = pages_for_range(ctx.mapping, s["start_line"], s["end_line"])
-            s["slides"] = slides_for_time(ctx.mapping, s["start_sec"], s["end_sec"])
+        for s, slides in zip(secs, assign_slides(ctx.mapping, secs)):
+            s["slides"] = slides
         self.on_stage("sections", 1.0)
         return secs
 
@@ -256,7 +259,7 @@ class NotePipeline:
         self.on_stage("verify", 0.0)
 
         async def one(sec: dict) -> dict:
-            md = bulletize(sec["markdown"])
+            md = mathify(bulletize(sec["markdown"]))
             rounds = 0
             errors = check_markdown(md, section_body=True)
             while errors and rounds < self.o.max_fix_rounds:
@@ -278,7 +281,7 @@ class NotePipeline:
                 md, errors = fixed, fixed_errors
             if errors:
                 md = autofix_markdown(md, section_body=True)
-            md = bulletize(md)
+            md = mathify(bulletize(md))
             self.meta["fix_rounds"][str(sec["ord"])] = {"rounds": rounds,
                                                         "remaining": check_markdown(md, section_body=True)}
             return {**sec, "markdown": md}

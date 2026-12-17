@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { ModelStack } from "./AiBits";
-import { desktop, type AskCite, type Note, type NoteMedia, type NoteSection } from "./bridge";
+import { desktop, type AskCite, type HeadTimes, type Note, type NoteMedia, type NoteSection } from "./bridge";
 import { NoteEditor } from "./NoteEdit";
 import { clock, dropHead, dropSlots, html, mediaKey, mediaLabel, mediaOf, moveMedia, piecesOf } from "./noteParts";
 import type { Course } from "./courses";
@@ -23,6 +23,113 @@ function Prose({ md, piece }: { md: string; piece?: number }) {
     if (/^https?:\/\//.test(href)) desktop.openUrl(href);
   };
   return <div className="prose" data-piece={piece} onClick={onClick} dangerouslySetInnerHTML={{ __html: out }} />;
+}
+
+/** "12:34" · "1:02:03" · "754" → 초. 못 읽으면 null */
+function parseClock(t: string): number | null {
+  const p = t.trim().split(":").map((x) => x.trim());
+  if (!p.length || p.some((x) => !/^\d+$/.test(x)) || p.length > 3) return null;
+  return p.reduce((a, x) => a * 60 + Number(x), 0);
+}
+
+/** 소제목 시각 고르기: 직접 쓰거나 지금 듣는 곳으로 */
+function HeadTimePicker({
+  head,
+  sec,
+  auto,
+  at,
+  min,
+  max,
+  playSec,
+  filled,
+  onSave,
+  onReset,
+  onClose,
+}: {
+  head: string;
+  sec: number;
+  auto: boolean;
+  at: { x: number; y: number };
+  min: number;
+  max: number;
+  playSec: number | null;
+  /** 오른쪽 받아쓴 글에서 누른 시각. 누를 때마다 n 이 바뀐다 */
+  filled: { sec: number; n: number } | null;
+  onSave: (sec: number) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const [t, setT] = useState(clock(sec));
+  useEffect(() => {
+    if (filled) setT(clock(filled.sec));
+  }, [filled?.n]);
+  // 바깥을 누르면 닫는다. 받아쓴 글 칸은 예외: 거기서 누른 시각이 칸에 들어간다
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    document.body.classList.add("is-htpick");
+    const down = (e: PointerEvent) => {
+      const el = e.target as Element | null;
+      if (el?.closest(".htpick, .nside")) return;
+      close.current();
+    };
+    document.addEventListener("pointerdown", down, true);
+    return () => {
+      document.body.classList.remove("is-htpick");
+      document.removeEventListener("pointerdown", down, true);
+    };
+  }, []);
+  const v = parseClock(t);
+  const bad = v === null;
+  const left = Math.min(at.x, window.innerWidth - 340);
+  return createPortal(
+    <>
+      <div
+        className="htpick"
+        role="dialog"
+        aria-label="소제목 시각 고르기"
+        style={{ left, top: Math.min(at.y, window.innerHeight - 230) }}
+        onKeyDown={(e) => e.key === "Escape" && onClose()}
+      >
+        <p className="htpick__head">{head}</p>
+        <p className="htpick__sub">
+          이 소제목을 누르면 여기서부터 들어요. 구간은 {clock(min)} – {clock(max)}
+          {auto ? " · 지금은 자동으로 짐작한 시각이에요" : ""}
+        </p>
+        {document.querySelector(".nside") && <p className="htpick__sub">오른쪽 받아쓴 글에서 시각을 누르면 그 시각이 들어가요.</p>}
+        <div className="htpick__row">
+          <input
+            autoFocus
+            value={t}
+            aria-label="시각 (분:초)"
+            placeholder="12:34"
+            onChange={(e) => setT(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !bad && onSave(v!)}
+          />
+          {playSec !== null && (
+            <button type="button" className="btn btn--line" onClick={() => setT(clock(playSec))}>
+              지금 듣는 곳 ({clock(playSec)})
+            </button>
+          )}
+        </div>
+        {bad && <p className="htpick__err">분:초 모양으로 써 주세요. 예: 12:34</p>}
+        <div className="htpick__acts">
+          {!auto && (
+            <button type="button" className="btn--text" onClick={onReset}>
+              자동으로 되돌리기
+            </button>
+          )}
+          <button type="button" className="btn btn--line" onClick={onClose}>
+            닫기
+          </button>
+          <button type="button" className="btn" disabled={bad} onClick={() => onSave(v!)}>
+            저장
+          </button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
 }
 
 /** 슬라이드·그림·사진. 한 장씩 노트 폭에 꽉 차게 */
@@ -381,6 +488,18 @@ export function NoteView({
   const hasAudio = !lecture.sample && !!lecture.server?.lectureId;
   const audio = useRef<HTMLAudioElement>(null);
   const [playSec, setPlaySec] = useState<number | null>(null);
+  // 소제목 시각: 사용자가 고른 것(headTimes) 또는 글 위치로 짐작한 것. 소제목·시각 칩을 누르면 그 시각부터 듣는다
+  const [headTimes, setHeadTimesState] = useState<HeadTimes>({});
+  const [pickFill, setPickFill] = useState<{ sec: number; n: number } | null>(null);
+  const [pickHead, setPickHead] = useState<{ ord: number; head: string; sec: number; auto: boolean; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (lecture.sample) return;
+    void Promise.resolve(desktop.getHeadTimes?.(lecture.id)).then((t) => setHeadTimesState(t || {})).catch(() => undefined);
+  }, [lecture.id, lecture.sample]);
+  const saveHeadTimes = (next: HeadTimes) => {
+    setHeadTimesState(next);
+    void desktop.setHeadTimes?.(lecture.id, next);
+  };
   const play = (sec: number) => {
     const a = audio.current;
     if (!a) return;
@@ -392,6 +511,122 @@ export function NoteView({
   const onDirty = useCallback((v: boolean) => void (dirty.current = v), []);
   const leave = (msg = "고친 내용을 저장하지 않고 나갈까요?") => !editing || !dirty.current || window.confirm(msg);
   const paper = useRef<HTMLDivElement>(null);
+  // 시간대 대제목은 되도록 한 줄에: 넘치면 글씨를 21px 에서 16px 까지 줄이고, 그래도 넘치면 줄바꿈한다
+  useEffect(() => {
+    const box = paper.current;
+    if (!box) return;
+    const fit = () => {
+      for (const h of box.querySelectorAll<HTMLElement>(".nsec__head h2")) {
+        h.style.fontSize = "";
+        h.style.whiteSpace = "nowrap";
+        const room = h.parentElement!.getBoundingClientRect().right - 20 - h.getBoundingClientRect().left;
+        const need = h.scrollWidth;
+        const base = parseFloat(getComputedStyle(h).fontSize);
+        if (need > room && room > 0) {
+          const size = Math.max(16, Math.floor((base * room) / need));
+          h.style.fontSize = `${size}px`;
+          if (size === 16 && h.scrollWidth > room) h.style.whiteSpace = "";
+        } else h.style.whiteSpace = "";
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [note, editing, tab]);
+
+  // 왼쪽 목차: 스크롤하면 창 전체의 세로 가운데에 붙는다
+  const [toc, setToc] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const nav = toc;
+    const page = nav?.closest<HTMLElement>(".page");
+    if (!nav || !page) return;
+    const place = () => {
+      const pageTop = page.getBoundingClientRect().top + parseFloat(getComputedStyle(page).paddingTop || "0"); // 위 막대 + 여백
+      const top = (window.innerHeight - nav.offsetHeight) / 2 - pageTop;
+      nav.style.setProperty("--toc-top", `${Math.max(0, Math.round(top))}px`);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(nav);
+    ro.observe(page);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [toc]);
+
+  // 소제목마다 시각 칩을 붙인다 (Prose 의 HTML 은 React 가 다시 그리지 않으므로 직접 붙였다 뗀다)
+  useEffect(() => {
+    const box = paper.current;
+    if (!box || !note || editing) return;
+    box.querySelectorAll(".nh3time").forEach((x) => x.remove());
+    if (!hasAudio) return;
+    for (const s of note.sections) {
+      const sec = box.querySelector<HTMLElement>(`#n-${s.ord}`);
+      const proses = sec ? [...sec.querySelectorAll<HTMLElement>(".prose")] : [];
+      if (!proses.length) continue;
+      const span = document.createRange();
+      span.setStartBefore(proses[0]);
+      span.setEndAfter(proses.at(-1)!);
+      const total = Math.max(1, span.toString().length);
+      for (const h of sec!.querySelectorAll<HTMLElement>(".prose h3")) {
+        const head = (h.textContent ?? "").trim();
+        if (!head) continue;
+        const before = document.createRange();
+        before.setStartBefore(proses[0]);
+        before.setEndBefore(h);
+        const guess = Math.round(s.startSec + (before.toString().length / total) * (s.endSec - s.startSec));
+        const mine = headTimes[String(s.ord)]?.[head];
+        const t = mine ?? guess;
+        const chip = document.createElement("span");
+        chip.className = `nh3time${mine === undefined ? " is-auto" : ""}`;
+        chip.contentEditable = "false";
+        chip.dataset.ord = String(s.ord);
+        chip.dataset.head = head;
+        chip.dataset.sec = String(t);
+        chip.dataset.auto = mine === undefined ? "1" : "";
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = "nh3time__play";
+        playBtn.title = mine === undefined ? "이 소제목부터 듣기 (글 위치로 짐작한 시각)" : "이 소제목부터 듣기";
+        playBtn.textContent = `▶ ${mine === undefined ? "약 " : ""}${clock(t)}`;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "nh3time__edit";
+        edit.title = "이 소제목의 시각 바꾸기";
+        edit.setAttribute("aria-label", `${head} 시각 바꾸기`);
+        edit.textContent = "시각 바꾸기";
+        chip.append(playBtn, edit);
+        h.appendChild(chip);
+      }
+    }
+  }, [note, headTimes, editing, tab, hasAudio, sumOpen]);
+  const onPaperClick = (e: MouseEvent<HTMLDivElement>) => {
+    const el = e.target as HTMLElement;
+    const h = el.closest(".prose h3");
+    const chip = h?.querySelector<HTMLElement>(".nh3time");
+    if (!h || !chip) return;
+    if (el.closest(".nh3time__edit")) {
+      const r = el.getBoundingClientRect();
+      const d = chip.dataset;
+      setPickFill(null);
+      setPickHead({ ord: Number(d.ord), head: d.head ?? "", sec: Number(d.sec), auto: !!d.auto, x: r.left - 120, y: r.bottom + 8 });
+      return;
+    }
+    play(Number(chip.dataset.sec));
+  };
+  // 머리의 단추가 화면 위로 사라졌나 (그러면 노트 위에 따라 나오는 단추를 보인다)
+  const headActs = useRef<HTMLSpanElement>(null);
+  const [headGone, setHeadGone] = useState(false);
+  useEffect(() => {
+    const el = headActs.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setHeadGone(!e.isIntersecting && e.boundingClientRect.top < 0));
+    io.observe(el);
+    return () => io.disconnect();
+  });
   const [side, setSide] = useState(() => localStorage.getItem(SIDE_KEY) !== "off");
   const showSide = (v: boolean) => {
     setSide(v);
@@ -451,6 +686,33 @@ export function NoteView({
   /* 노트 보기에서 슬라이드·그림을 끌어 글 사이(문단·목록 줄 사이)로 옮긴다. 놓으면 바로 고친 노트로 저장 */
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [moveErr, setMoveErr] = useState("");
+  // 끄는 동안 화면 위·아래 가장자리에 가까이 가면 그쪽으로 저절로 넘긴다 (끄는 중엔 휠이 잘 안 먹는다)
+  useEffect(() => {
+    if (!dragKey) return;
+    let el: HTMLElement | null = paper.current?.parentElement ?? null;
+    while (el && !(/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)) el = el.parentElement;
+    const box = () => (el ? el.getBoundingClientRect() : { top: 0, bottom: window.innerHeight });
+    let y = -1;
+    const over = (e: globalThis.DragEvent) => {
+      y = e.clientY;
+    };
+    const tick = () => {
+      const { top, bottom } = box();
+      const zone = 120;
+      const d = y < 0 ? 0 : y < top + zone ? y - (top + zone) : y > bottom - zone ? y - (bottom - zone) : 0;
+      if (d) {
+        const step = Math.sign(d) * Math.min(20, 3 + Math.abs(d) * 0.16);
+        if (el) el.scrollBy(0, step);
+        else window.scrollBy(0, step);
+      }
+    };
+    document.addEventListener("dragover", over);
+    const timer = window.setInterval(tick, 16);
+    return () => {
+      document.removeEventListener("dragover", over);
+      window.clearInterval(timer);
+    };
+  }, [dragKey]);
   const [dropLine, setDropLine] = useState<{ ord: number; at: number; y: number; x: number; w: number } | null>(null);
   const canDrag = !!note && !lecture.sample && !editing;
   const spotOf = (e: DragEvent<HTMLElement>, s: NoteSection) => {
@@ -550,6 +812,24 @@ export function NoteView({
     </button>
   );
 
+  // 고치기·마크다운·노션 단추. 머리에 두고, 스크롤해 머리가 안 보이면 위에 따라 나온다
+  // (받아쓴 글을 옆에 펴 두었으면 그 위 칸에 늘 둔다)
+  const acts = (
+    <>
+      <button type="button" className="btn btn--line" onClick={() => (setTab("note"), setEditing(true))} disabled={!note}>
+        고치기
+      </button>
+      <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
+        <Icon name="file" /> 마크다운으로 저장
+      </button>
+      {!lecture.sample && (
+        <button type="button" className="btn btn--line" onClick={askNotion} disabled={!note || notion?.state === "busy"}>
+          노션으로 보내기
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className="nview">
       <button type="button" className="back" onClick={() => leave() && onBack()}>
@@ -562,13 +842,15 @@ export function NoteView({
             {lecture.audio.seconds ? ` · ${duration(lecture.audio.seconds)} 녹음` : ""}
             {lecture.material ? ` · ${lecture.material.name}` : ""}
           </p>
-          <h1 tabIndex={-1}>{lecture.title}</h1>
-          {lecture.models?.length ? (
-            <div className="nview__by">
-              <span>정리한 AI</span>
-              <ModelStack models={lecture.models} />
-            </div>
-          ) : null}
+          <div className="nview__titlerow">
+            <h1 tabIndex={-1}>{lecture.title}</h1>
+            {lecture.models?.length ? (
+              <div className="nview__by">
+                <span>정리한 AI</span>
+                <ModelStack models={lecture.models} />
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="home__actions">
           {note?.edited && !editing && (
@@ -591,27 +873,14 @@ export function NoteView({
           )}
           {!editing && (
             <>
-              <button
-                type="button"
-                className="btn btn--line"
-                onClick={() => (setTab("note"), setEditing(true))}
-                disabled={!note}
-              >
-                고치기
-              </button>
               {!lecture.sample && !side && tab === "note" && (
                 <button type="button" className="btn btn--line only-wide" onClick={() => showSide(true)}>
                   받아쓴 글 옆에 보기
                 </button>
               )}
-              <button type="button" className="btn btn--line" onClick={save} disabled={!note}>
-                <Icon name="file" /> 마크다운으로 저장
-              </button>
-              {!lecture.sample && (
-                <button type="button" className="btn btn--line" onClick={askNotion} disabled={!note || notion?.state === "busy"}>
-                  노션으로 보내기
-                </button>
-              )}
+              <span className="nview__headacts" ref={headActs}>
+                {acts}
+              </span>
             </>
           )}
         </div>
@@ -708,7 +977,7 @@ export function NoteView({
         </div>
       ) : (
         <div className={`nlayout${!lecture.sample && !editing && side ? " has-side" : ""}`}>
-          <nav className="ntoc" aria-label="노트 목차">
+          <nav className="ntoc" aria-label="노트 목차" ref={setToc}>
             <button type="button" className={current === "summary" ? "is-now" : undefined} onClick={() => go("summary")}>
               <span>요약</span>
             </button>
@@ -729,7 +998,12 @@ export function NoteView({
               <NoteEditor note={note} onDirty={onDirty} onSave={saveEdit} onCancel={() => leave("고친 내용을 버릴까요?") && setEditing(false)} />
             </div>
           ) : (
-          <div className="npaper" ref={paper}>
+          <div className="npaper" ref={paper} onClick={onPaperClick}>
+            {tab === "note" && (
+              <div className={`nfloat${headGone ? " is-on" : ""}`} aria-hidden={!headGone}>
+                <div className="nfloat__acts">{acts}</div>
+              </div>
+            )}
             {moveErr && <p className="nview__moveerr">{moveErr}</p>}
             {note.summaryMd && (
               <details
@@ -753,16 +1027,18 @@ export function NoteView({
                 onDragOver={canDrag ? (e) => dragOver(e, s) : undefined}
                 onDrop={canDrag ? (e) => drop(e, s) : undefined}
               >
-                {hasAudio ? (
-                  <button type="button" className="nsec__time" onClick={() => play(s.startSec)} title="이 부분부터 녹음 듣기">
-                    <Icon name="play" /> {clock(s.startSec)} – {clock(s.endSec)}
-                  </button>
-                ) : (
-                  <p className="nsec__time">
-                    {clock(s.startSec)} – {clock(s.endSec)}
-                  </p>
-                )}
-                <h2>{s.title}</h2>
+                <header className="nsec__head">
+                  {hasAudio ? (
+                    <button type="button" className="nsec__time" onClick={() => play(s.startSec)} title="이 부분부터 녹음 듣기">
+                      <Icon name="play" /> {clock(s.startSec)} – {clock(s.endSec)}
+                    </button>
+                  ) : (
+                    <p className="nsec__time">
+                      {clock(s.startSec)} – {clock(s.endSec)}
+                    </p>
+                  )}
+                  <h2>{s.title}</h2>
+                </header>
                 {piecesOf(dropHead(s.markdown), mediaOf(s)).map((p, i) =>
                   p.kind === "media" ? (
                     <Media
@@ -786,22 +1062,56 @@ export function NoteView({
           </div>
           )}
           {!lecture.sample && !editing && side && (
+            <div className="nside-col">
+              <div className="nside-col__acts">{acts}</div>
             <TranscriptSide
               lines={script.lines}
               err={script.err}
               range={now ? [now.startSec, now.endSec] : null}
               onPick={(sec) => {
+                if (pickHead) {
+                  setPickFill({ sec, n: Date.now() });
+                  return;
+                }
                 goTime(sec);
                 if (hasAudio) play(sec);
               }}
               playSec={playSec}
               onHide={() => showSide(false)}
             />
+            </div>
           )}
         </div>
       )}
       {hasAudio && note && !editing && <Player id={lecture.id} audio={audio} total={lecture.audio.seconds} onTime={setPlaySec} />}
       {zoom && <Zoom src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />}
+      {pickHead && note && (() => {
+        const s = note.sections.find((x) => x.ord === pickHead.ord);
+        const key = String(pickHead.ord);
+        return (
+          <HeadTimePicker
+            head={pickHead.head}
+            sec={pickHead.sec}
+            auto={pickHead.auto}
+            at={{ x: pickHead.x, y: pickHead.y }}
+            min={s?.startSec ?? 0}
+            max={s?.endSec ?? 0}
+            playSec={playSec}
+            filled={pickFill}
+            onClose={() => setPickHead(null)}
+            onSave={(sec) => {
+              saveHeadTimes({ ...headTimes, [key]: { ...headTimes[key], [pickHead.head]: sec } });
+              setPickHead(null);
+            }}
+            onReset={() => {
+              const rest = { ...headTimes[key] };
+              delete rest[pickHead.head];
+              saveHeadTimes({ ...headTimes, [key]: rest });
+              setPickHead(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

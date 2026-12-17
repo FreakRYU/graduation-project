@@ -6,10 +6,19 @@ import { gfm } from "turndown-plugin-gfm";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from "react";
 import type { Note, NoteMedia, NoteSection } from "./bridge";
 import { Icon } from "./Home";
-import { clock, dropHead, html, mediaLabel, mediaOf, piecesOf } from "./noteParts";
+import { clock, dropHead, html, markBoldItems, mediaLabel, mediaOf, piecesOf } from "./noteParts";
 
 const td = new TurndownService({ headingStyle: "atx", bulletListMarker: "-", codeBlockStyle: "fenced", emDelimiter: "*" });
 td.use(gfm);
+// 수식은 화면에서 MathML 로 보이지만 저장할 땐 원래 LaTeX($…$) 로 돌린다
+td.addRule("math", {
+  filter: (node) => node instanceof HTMLElement && node.classList.contains("nmath"),
+  replacement: (_c, node) => {
+    const el = node as HTMLElement;
+    const tex = el.dataset.tex ?? "";
+    return el.dataset.display === "1" ? "\n\n$$\n" + tex + "\n$$\n\n" : "$" + tex + "$";
+  },
+});
 const toMd = (h: string) => td.turndown(h).replace(/\n{3,}/g, "\n\n").trim();
 
 const PHOTO_MAX = 1600; // 넣은 사진은 긴 변을 이만큼으로 줄여 노트 파일이 너무 커지지 않게 한다
@@ -33,10 +42,30 @@ const headOf = (md: string) => md.match(/^\s*(?:#{1,2} [^\n]*|### \[[^\n]*)\n+/)
 let seq = 0;
 const newKey = (p: string) => `${p}${++seq}`;
 
+/** 글을 ### 소제목마다 나눈다 (소제목 앞 글이 있으면 그것이 첫 조각) */
+function byHeading(md: string): string[] {
+  const out: string[] = [];
+  let cur: string[] = [];
+  let code = false;
+  for (const line of md.split("\n")) {
+    if (line.trimStart().startsWith("```")) code = !code;
+    if (!code && /^###\s/.test(line) && cur.join("").trim()) {
+      out.push(cur.join("\n").trim());
+      cur = [];
+    }
+    cur.push(line);
+  }
+  if (cur.join("").trim()) out.push(cur.join("\n").trim());
+  return out;
+}
+
 function draftOf(n: Note): { summary: { head: string; md: string }; sections: Draft[] } {
   const d = (s: NoteSection): Draft => {
-    const parts: Part[] = piecesOf(dropHead(s.markdown), mediaOf(s)).map((p) =>
-      p.kind === "media" ? { t: "media", key: newKey("m"), items: p.items.map(({ at: _at, ...m }) => m as NoteMedia) } : { t: "text", key: newKey("t"), md: p.md },
+    // 소제목마다 글 칸을 따로 두어, 화면에서 소제목 → 그림 → 내용을 한 묶음(점선 상자)으로 보인다
+    const parts: Part[] = piecesOf(dropHead(s.markdown), mediaOf(s)).flatMap((p): Part[] =>
+      p.kind === "media"
+        ? [{ t: "media", key: newKey("m"), items: p.items.map(({ at: _at, ...m }) => m as NoteMedia) }]
+        : byHeading(p.md).map((md) => ({ t: "text", key: newKey("t"), md })),
     );
     if (parts[0]?.t !== "media") parts.unshift({ t: "media", key: newKey("m"), items: [] });
     if (parts.at(-1)?.t !== "text") parts.push({ t: "text", key: newKey("t"), md: "" });
@@ -94,16 +123,42 @@ async function readPhoto(file: File): Promise<NoteMedia> {
 const imageFiles = (e: DragEvent) => [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
 
 /** 고칠 수 있는 글 칸. 화면은 React 가 다시 그리지 않고(커서가 튀지 않게), 바뀐 HTML 만 알린다 */
-function Rich({ md, label, onInput }: { md: string; label: string; onInput: (html: string) => void }) {
+/** 커서가 있는 맨 위 단락 바로 뒤 자리(splitHtml 과 같은 단락 셈). 커서가 칸 밖이면 맨 뒤 */
+function caretBlock(box: HTMLElement) {
+  const kids = [...box.childNodes].filter((n) => n.nodeType === 1 || (n.textContent ?? "").trim());
+  let n: Node | null = window.getSelection()?.anchorNode ?? null;
+  while (n && n.parentNode !== box) n = n.parentNode;
+  const i = n ? kids.indexOf(n as ChildNode) : -1;
+  return i < 0 ? kids.length : i + 1;
+}
+
+function Rich({
+  md,
+  label,
+  onInput,
+  onPasteMedia,
+}: {
+  md: string;
+  label: string;
+  onInput: (html: string) => void;
+  /** 복사해 둔 슬라이드를 붙여 넣을 차례면 그 자리(단락 번호)로 넣고 true */
+  onPasteMedia?: (text: string, at: number) => boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (ref.current) ref.current.innerHTML = html(md);
+    if (ref.current) {
+      ref.current.innerHTML = html(md);
+      // 수식은 통째로 하나로 다룬다(안을 고치면 LaTeX 와 어긋난다). 고치려면 지우고 $…$ 로 다시 쓴다
+      ref.current.querySelectorAll<HTMLElement>(".nmath").forEach((e) => (e.contentEditable = "false"));
+    }
     // 처음 한 번만 채운다
   }, []);
   // 웹·워드에서 붙여 넣은 글꼴·색은 버리고 글자만
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
     e.preventDefault();
-    document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+    const text = e.clipboardData.getData("text/plain");
+    if (ref.current && onPasteMedia?.(text, caretBlock(ref.current))) return;
+    document.execCommand("insertText", false, text);
   };
   return (
     <div
@@ -115,26 +170,132 @@ function Rich({ md, label, onInput }: { md: string; label: string; onInput: (htm
       aria-multiline="true"
       aria-label={label}
       spellCheck={false}
-      onInput={() => onInput(ref.current?.innerHTML ?? "")}
+      onInput={() => {
+        if (ref.current) markBoldItems(ref.current); // 굵게 바꾼 목록 줄은 기호도 바로 굵게
+        onInput(ref.current?.innerHTML ?? "");
+      }}
       onPaste={onPaste}
       onDrop={(e) => e.preventDefault()}
     />
   );
 }
 
+/** 커서가 있는 줄을 소제목(h3)으로 바꾼다. 목록 줄이면 목록을 그 앞뒤로 나누고 소제목을 목록 밖으로 꺼낸다.
+ *  (브라우저의 formatBlock 은 목록 줄에서 빈 소제목만 만들고 글은 목록에 남긴다) 바꾼 소제목 글을 돌려준다 */
+function makeHead(): string | null {
+  const a = window.getSelection()?.anchorNode;
+  let el = a instanceof Element ? a : (a?.parentElement ?? null);
+  const box = el?.closest<HTMLElement>(".nedit__text");
+  if (!el || !box || !a) return null;
+  const done = (h: Element) => {
+    const rg = document.createRange();
+    rg.selectNodeContents(h);
+    rg.collapse(false);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(rg);
+    // 이미 소제목이어도 알린다: 손대지 않은 칸도 고친 칸이 되어야 상자를 나눌 수 있다
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return (h.textContent ?? "").trim();
+  };
+  // 칸 바로 밑의 낱글(단락으로 안 감싼 글·굵게 등): <br>·블록 사이의 한 줄을 소제목으로 감싼다
+  let top: Node = a;
+  while (top.parentNode && top.parentNode !== box) top = top.parentNode;
+  const inline = (n: Node | null) =>
+    !!n && (n.nodeType === 3 || (n instanceof Element && !/^(P|H[1-6]|UL|OL|LI|DIV|BLOCKQUOTE|PRE|TABLE|HR|BR)$/.test(n.tagName)));
+  if (top.parentNode === box && inline(top)) {
+    let first: Node = top;
+    while (inline(first.previousSibling)) first = first.previousSibling!;
+    let last: Node = top;
+    while (inline(last.nextSibling)) last = last.nextSibling!;
+    const h3 = document.createElement("h3");
+    box.insertBefore(h3, first);
+    for (let n: Node | null = first; n; ) {
+      const next: Node | null = n === last ? null : n.nextSibling;
+      h3.appendChild(n);
+      n = next;
+    }
+    if (h3.nextSibling instanceof Element && h3.nextSibling.tagName === "BR") h3.nextSibling.remove();
+    h3.textContent = (h3.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!h3.textContent) {
+      h3.remove();
+      return null;
+    }
+    return done(h3);
+  }
+  if (el === box) return null;
+  const li = el.closest("li");
+  let line: Element;
+  if (li && box.contains(li)) line = li;
+  else {
+    while (el.parentElement && el.parentElement !== box) el = el.parentElement;
+    line = el;
+  }
+  if (line.tagName === "H3") return done(line);
+  const bare = line.cloneNode(true) as Element;
+  bare.querySelectorAll("ul,ol").forEach((x) => x.remove());
+  const text = (bare.textContent ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const h3 = document.createElement("h3");
+  h3.textContent = text;
+  if (line.tagName === "LI") {
+    let top: Element = line;
+    while (top.parentElement && top.parentElement !== box) top = top.parentElement;
+    const part = (start: boolean) => {
+      const rg = document.createRange();
+      if (start) {
+        rg.setStart(top, 0);
+        rg.setEndBefore(line);
+      } else {
+        rg.setStartAfter(line);
+        rg.setEnd(top, top.childNodes.length);
+      }
+      const w = top.cloneNode(false) as Element;
+      w.appendChild(rg.cloneContents());
+      return w.querySelector("li") && (w.textContent ?? "").trim() ? w : null;
+    };
+    const before = part(true);
+    const after = part(false);
+    // 그 줄 밑에 달린 하위 목록은 소제목 바로 밑의 목록이 된다
+    const subs = [...line.children].filter((x) => x.tagName === "UL" || x.tagName === "OL").map((x) => x.cloneNode(true) as Element);
+    top.replaceWith(...[before, h3, ...subs, after].filter((x): x is Element => !!x));
+  } else line.replaceWith(h3);
+  const rg = document.createRange();
+  rg.selectNodeContents(h3);
+  rg.collapse(false);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(rg);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  return text;
+}
+
 /** 글 꾸미기 단추. 누를 때 글 칸의 선택이 풀리지 않게 mousedown 에서 처리한다 */
-function Tools() {
+function Tools({ onBlock }: { onBlock: (headText: string | null) => void }) {
   const run = (cmd: string, arg?: string) => (e: MouseEvent) => {
     e.preventDefault();
     document.execCommand(cmd, false, arg);
-    // execCommand 는 input 이벤트를 내므로 바뀐 내용은 Rich 가 알아서 알린다
+    // execCommand 는 input 이벤트를 내므로 바뀐 내용은 Rich 가 알아서 알린다.
+    // 소제목·본문으로 바꾸면 점선 상자를 그 자리에서 다시 나눈다(소제목마다 상자 하나)
+    if (cmd === "formatBlock") {
+      let n: Node | null = window.getSelection()?.anchorNode ?? null;
+      while (n && !(n instanceof HTMLElement && /^H3$/.test(n.tagName)) && !(n instanceof HTMLElement && n.classList.contains("nedit__text"))) n = n.parentNode;
+      onBlock(n instanceof HTMLElement && n.tagName === "H3" ? (n.textContent ?? "") : null);
+    }
   };
   return (
     <div className="nedit__tools" role="toolbar" aria-label="글 꾸미기">
       <button type="button" onMouseDown={run("bold")} title="굵게 (Ctrl+B)">
         <b>굵게</b>
       </button>
-      <button type="button" onMouseDown={run("formatBlock", "h3")}>소제목</button>
+      <button
+        type="button"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          const t = makeHead();
+          if (t !== null) onBlock(t);
+        }}
+      >
+        소제목
+      </button>
       <button type="button" onMouseDown={run("formatBlock", "p")}>본문</button>
       <button type="button" onMouseDown={run("insertUnorderedList")}>• 목록</button>
       <button type="button" onMouseDown={run("insertOrderedList")}>1. 번호</button>
@@ -168,8 +329,48 @@ export function NoteEditor({
   const pick = useRef<HTMLInputElement>(null);
   const pickFor = useRef(0);
   const htmls = useRef<Record<string, string>>({}); // 고친 글 칸의 지금 HTML (칸 key 별)
+  // 슬라이드 복사: 누르면 고르고(picked), Ctrl+C·복사 단추로 담아 두었다가(copied) 글 칸이나 고른 슬라이드 뒤에 Ctrl+V
+  const [picked, setPicked] = useState<{ k: number; j: number; i: number } | null>(null);
+  const copied = useRef<{ m: NoteMedia; mark: string } | null>(null);
+  const [tip, setTip] = useState("");
 
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
+
+  // 끄는 동안 화면 위·아래 가장자리에 가까이 가면 그쪽으로 저절로 넘긴다 (슬라이드가 커서 끌 거리가 길다)
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let el: HTMLElement | null = root.current?.parentElement ?? null;
+    while (el && !(/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)) el = el.parentElement;
+    let y = -1;
+    let until = 0; // 끄는 중이면 dragover 가 계속 온다. 끊기면 멈춘다
+    const over = (e: globalThis.DragEvent) => {
+      y = e.clientY;
+      until = Date.now() + 250;
+    };
+    const stop = () => {
+      until = 0;
+    };
+    const tick = () => {
+      if (Date.now() > until) return;
+      const { top, bottom } = el ? el.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      const zone = 120;
+      const d = y < top + zone ? y - (top + zone) : y > bottom - zone ? y - (bottom - zone) : 0;
+      if (!d) return;
+      const step = Math.sign(d) * Math.min(20, 3 + Math.abs(d) * 0.16);
+      if (el) el.scrollBy(0, step);
+      else window.scrollBy(0, step);
+    };
+    document.addEventListener("dragover", over);
+    document.addEventListener("dragend", stop);
+    document.addEventListener("drop", stop);
+    const timer = window.setInterval(tick, 16);
+    return () => {
+      document.removeEventListener("dragover", over);
+      document.removeEventListener("dragend", stop);
+      document.removeEventListener("drop", stop);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const touch = () => setDirty(true);
   const setSec = (k: number, p: Partial<Draft>) => {
@@ -183,6 +384,9 @@ export function NoteEditor({
   };
   const mdOf = (p: { key: string; md: string }) => (p.key in htmls.current ? toMd(htmls.current[p.key]) : p.md);
   const htmlOf = (p: { key: string; md: string }) => htmls.current[p.key] ?? html(p.md);
+  /** 이 글 칸이 ### 소제목으로 시작하나 (소제목 묶음의 시작) */
+  const isHead = (p: Part) =>
+    p.t === "text" && (p.key in htmls.current ? /^\s*<h3[\s>]/i.test(htmls.current[p.key]) : /^###\s/.test(p.md.trimStart()));
 
   /** 빈 그림 묶음을 지우고, 이웃한 글 조각·그림 묶음을 합친다 */
   const tidy = (parts: Part[]): Part[] => {
@@ -190,7 +394,7 @@ export function NoteEditor({
     for (const p of parts) {
       const last = out.at(-1);
       if (p.t === "media" && !p.items.length && out.length) continue;
-      if (p.t === "text" && last?.t === "text") {
+      if (p.t === "text" && last?.t === "text" && !isHead(p)) {
         const md = [mdOf(last), mdOf(p)].filter((x) => x.trim()).join("\n\n");
         delete htmls.current[last.key];
         delete htmls.current[p.key];
@@ -278,8 +482,24 @@ export function NoteEditor({
       return m;
     });
 
+  const copyMedia = (m: NoteMedia, label: string) => {
+    const mark = `[다시노트 ${label}]`;
+    copied.current = { m: { ...m }, mark };
+    // 클립보드에 표시 글을 남겨, 그 뒤에 다른 글을 복사했으면 글 붙여 넣기로 돌아가게 한다
+    navigator.clipboard?.writeText(mark).catch(() => undefined);
+    setTip(`복사했어요: ${label}. 넣을 글 줄을 누르고 Ctrl+V 하세요.`);
+  };
+  const pasteMedia = (k: number, j: number, at: number, text?: string) => {
+    const c = copied.current;
+    if (!c || (text !== undefined && text.trim() !== c.mark)) return false;
+    place(k, j, at, [{ ...c.m }]);
+    setPicked(null);
+    setTip("붙여 넣었어요. 같은 슬라이드를 또 넣으려면 다른 자리에서 Ctrl+V 하세요.");
+    return true;
+  };
+
   const accepts = (e: DragEvent) => !!drag.current || e.dataTransfer.types.includes("Files");
-  // 그림 묶음 위: 그림의 왼쪽/오른쪽 절반, 빈 곳이면 맨 뒤
+  // 그림 묶음 위: 그림의 위/아래 절반(그림은 노트 폭으로 한 줄에 하나), 빈 곳이면 맨 뒤
   const overGroup = (k: number, j: number, i: number, len: number) => (e: DragEvent) => {
     if (!accepts(e)) return;
     e.preventDefault();
@@ -288,7 +508,7 @@ export function NoteEditor({
     let at = len;
     if (i >= 0) {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      at = e.clientX > r.left + r.width / 2 ? i + 1 : i;
+      at = e.clientY > r.top + r.height / 2 ? i + 1 : i;
     }
     if (spot?.k !== k || spot.j !== j || spot.at !== at) setSpot({ k, j, at });
   };
@@ -328,6 +548,63 @@ export function NoteEditor({
     if (!e.currentTarget.contains(e.relatedTarget as Node)) setSpot(null);
   };
 
+  /** 화면 묶음: 소제목 글 칸에서 시작해 다음 소제목 앞까지(그 사이 그림 포함). 첫 소제목 앞은 머리 묶음 */
+  const blocksOf = (parts: Part[]) => {
+    const out: { key: string; head: boolean; parts: [Part, number][] }[] = [];
+    parts.forEach((p, j) => {
+      if (!out.length || isHead(p)) out.push({ key: p.key, head: isHead(p), parts: [] });
+      out.at(-1)!.parts.push([p, j]);
+    });
+    return out;
+  };
+
+  /** 고친 글 칸 안에 소제목(h3)이 중간에 생겼으면 그 앞에서 칸을 나누고, 소제목이 아니게 된 칸은 앞 칸과 합친다 */
+  const focusHead = useRef<string | null>(null);
+  const resplit = (headText: string | null) => {
+    const secs = d.sections.map((sec) => {
+      let changed = false;
+      const parts = sec.parts.flatMap((p): Part[] => {
+        if (p.t !== "text") return [p];
+        const box = document.createElement("div");
+        box.innerHTML = htmlOf(p);
+        const kids = [...box.childNodes].filter((n) => n.nodeType === 1 || (n.textContent ?? "").trim());
+        const cuts = kids.flatMap((n, i) => (i > 0 && n instanceof HTMLElement && n.tagName === "H3" ? [i] : []));
+        if (!cuts.length) return [p];
+        changed = true;
+        const html0 = htmlOf(p);
+        delete htmls.current[p.key];
+        return [0, ...cuts].map((from, q, all) => {
+          const [, rest] = splitHtml(html0, from);
+          const [chunk] = splitHtml(rest, (all[q + 1] ?? kids.length) - from);
+          return { t: "text", key: newKey("t"), md: toMd(chunk) } as Part;
+        });
+      });
+      const next = tidy(parts);
+      if (!changed && next.length === sec.parts.length) return sec;
+      return { ...sec, parts: next };
+    });
+    if (secs.every((x, i) => x === d.sections[i])) return;
+    focusHead.current = headText;
+    setD({ ...d, sections: secs });
+  };
+  // 나눈 뒤 새로 그려진 칸에서 방금 만든 소제목 끝으로 커서를 돌려 놓는다
+  useEffect(() => {
+    const t = focusHead.current;
+    if (t === null) return;
+    focusHead.current = null;
+    const h = [...(root.current?.querySelectorAll<HTMLElement>(".nedit__text h3") ?? [])].find((e) => (e.textContent ?? "") === t);
+    if (!h) return;
+    const box = h.closest<HTMLElement>(".nedit__text");
+    box?.focus();
+    const r = document.createRange();
+    r.selectNodeContents(h);
+    r.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    h.scrollIntoView({ block: "nearest" });
+  }, [d]);
+
   const save = async () => {
     setBusy(true);
     setErr("");
@@ -363,9 +640,9 @@ export function NoteEditor({
   };
 
   return (
-    <div className="npaper nedit">
+    <div className="npaper nedit" ref={root}>
       <div className="nedit__bar">
-        <Tools />
+        <Tools onBlock={resplit} />
         <div className="nedit__acts">
           <button type="button" className="btn btn--line" onClick={onCancel} disabled={busy}>
             취소
@@ -376,8 +653,13 @@ export function NoteEditor({
         </div>
       </div>
       <p className="nedit__hint">
-        글을 눌러 바로 고치세요. 슬라이드·그림은 끌어서 글 사이 원하는 자리나 다른 섹션에 놓을 수 있고, 컴퓨터의 사진을 끌어다 놓으면 그 자리에 들어가요.
+        글을 눌러 바로 고치세요. 슬라이드·그림은 끌어서 글 사이 원하는 자리나 다른 섹션에 놓을 수 있고, 눌러서 고른 뒤 Ctrl+C, 넣을 글 줄을 누르고 Ctrl+V 하면 같은 슬라이드를 하나 더 넣어요. 컴퓨터의 사진을 끌어다 놓으면 그 자리에 들어가요.
       </p>
+      {tip && (
+        <p className="nedit__tip" role="status">
+          {tip}
+        </p>
+      )}
       {err && (
         <p className="nview__err" role="alert">
           {err}
@@ -393,84 +675,126 @@ export function NoteEditor({
 
       {d.sections.map((s, k) => (
         <section key={s.key} id={`n-${s.ord}`} className="nsec">
-          <p className="nsec__time">
-            {clock(s.startSec)} – {clock(s.endSec)}
-          </p>
-          <input
-            className="nedit__title"
-            value={s.title}
-            aria-label={`${clock(s.startSec)} 섹션 제목`}
-            onChange={(e) => setSec(k, { title: e.target.value })}
-          />
-          {s.parts.map((p, j) =>
-            p.t === "text" ? (
-              <div key={p.key} className="nedit__textwrap" onDragOver={overText(k, j)} onDragLeave={leave} onDrop={dropAt(k, j)}>
-                <Rich md={p.md} label={`${s.title} 본문 고치기`} onInput={(h) => setHtml(p.key, h)} />
-                {spot?.k === k && spot.j === j && <div className="nedit__line" style={{ top: spot.y ?? 0 }} aria-hidden="true" />}
-              </div>
-            ) : (
-              <div
-                key={p.key}
-                className={`nedit__media${spot?.k === k && spot.j === j ? " is-over" : ""}${p.items.length ? "" : " is-empty"}`}
-                onDragOver={overGroup(k, j, -1, p.items.length)}
-                onDragLeave={leave}
-                onDrop={dropAt(k, j)}
-              >
-                {p.items.map((m, i) => (
+          <header className="nsec__head">
+            <p className="nsec__time">
+              {clock(s.startSec)} – {clock(s.endSec)}
+            </p>
+            <input
+              className="nedit__title"
+              value={s.title}
+              aria-label={`${clock(s.startSec)} 섹션 제목`}
+              onChange={(e) => setSec(k, { title: e.target.value })}
+            />
+          </header>
+          {blocksOf(s.parts).map((b) => (
+            <div key={b.key} className={b.head ? "nedit__block" : "nedit__lead"}>
+              {b.parts.map(([p, j]) =>
+                p.t === "text" ? (
+                  <div key={p.key} className="nedit__textwrap" onDragOver={overText(k, j)} onDragLeave={leave} onDrop={dropAt(k, j)}>
+                    <Rich
+                      md={p.md}
+                      label={`${s.title} 본문 고치기`}
+                      onInput={(h) => setHtml(p.key, h)}
+                      onPasteMedia={(text, at) => pasteMedia(k, j, at, text)}
+                    />
+                    {spot?.k === k && spot.j === j && <div className="nedit__line" style={{ top: spot.y ?? 0 }} aria-hidden="true" />}
+                  </div>
+                ) : (
                   <div
-                    key={`${m.url.slice(-40)}-${i}`}
-                    className={`nedit__tile${spot?.k === k && spot.j === j && spot.at === i ? " is-before" : ""}${
-                      spot?.k === k && spot.j === j && spot.at === i + 1 && i === p.items.length - 1 ? " is-after" : ""
-                    }`}
-                    draggable
-                    onDragStart={(e) => {
-                      drag.current = { k, j, i };
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", mediaLabel(m, s.title));
-                    }}
-                    onDragEnd={() => {
-                      drag.current = null;
-                      setSpot(null);
-                    }}
-                    onDragOver={overGroup(k, j, i, p.items.length)}
+                    key={p.key}
+                    className={`nedit__media${spot?.k === k && spot.j === j ? " is-over" : ""}${p.items.length ? "" : " is-empty"}`}
+                    onDragOver={overGroup(k, j, -1, p.items.length)}
+                    onDragLeave={leave}
                     onDrop={dropAt(k, j)}
                   >
-                    <img src={m.url} alt={mediaLabel(m, s.title)} draggable={false} />
-                    <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽` : m.kind === "figure" ? "그림" : "사진"}</span>
-                    <div className="nedit__tileacts">
-                      <button type="button" aria-label={`${mediaLabel(m, s.title)} 앞으로`} disabled={i === 0} onClick={() => nudge(k, j, i, -1)}>
-                        ‹
-                      </button>
+                    {p.items.map((m, i) => (
+                      <div
+                        key={`${m.url.slice(-40)}-${i}`}
+                        className={`nedit__tile${spot?.k === k && spot.j === j && spot.at === i ? " is-before" : ""}${
+                          spot?.k === k && spot.j === j && spot.at === i + 1 && i === p.items.length - 1 ? " is-after" : ""
+                        }${picked?.k === k && picked.j === j && picked.i === i ? " is-picked" : ""}`}
+                        tabIndex={0}
+                        aria-label={`${mediaLabel(m, s.title)} (눌러서 고르고 Ctrl+C 로 복사)`}
+                        onClick={(e) => {
+                          setPicked({ k, j, i });
+                          (e.currentTarget as HTMLElement).focus();
+                        }}
+                        onBlur={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) setPicked((x) => (x?.k === k && x.j === j && x.i === i ? null : x));
+                        }}
+                        onKeyDown={(e) => {
+                          if (!(e.ctrlKey || e.metaKey)) return;
+                          const key = e.key.toLowerCase();
+                          if (key === "c") {
+                            e.preventDefault();
+                            copyMedia(m, mediaLabel(m, s.title));
+                          } else if (key === "v" && copied.current) {
+                            e.preventDefault();
+                            pasteMedia(k, j, i + 1);
+                          }
+                        }}
+                        draggable
+                        onDragStart={(e) => {
+                          drag.current = { k, j, i };
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", mediaLabel(m, s.title));
+                        }}
+                        onDragEnd={() => {
+                          drag.current = null;
+                          setSpot(null);
+                        }}
+                        onDragOver={overGroup(k, j, i, p.items.length)}
+                        onDrop={dropAt(k, j)}
+                      >
+                        <img src={m.url} alt={mediaLabel(m, s.title)} draggable={false} />
+                        <span className="nslide__tag">{m.kind === "slide" ? `${m.page}쪽` : m.kind === "figure" ? "그림" : "사진"}</span>
+                        <div className="nedit__tileacts">
+                          <button type="button" aria-label={`${mediaLabel(m, s.title)} 앞으로`} disabled={i === 0} onClick={() => nudge(k, j, i, -1)}>
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${mediaLabel(m, s.title)} 뒤로`}
+                            disabled={i === p.items.length - 1}
+                            onClick={() => nudge(k, j, i, 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${mediaLabel(m, s.title)} 복사`}
+                            title="복사 (Ctrl+C)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyMedia(m, mediaLabel(m, s.title));
+                            }}
+                          >
+                            <Icon name="copy" />
+                          </button>
+                          <button type="button" aria-label={`${mediaLabel(m, s.title)} 빼기`} onClick={() => remove(k, j, i)}>
+                            <Icon name="close" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    {j === 0 && (
                       <button
                         type="button"
-                        aria-label={`${mediaLabel(m, s.title)} 뒤로`}
-                        disabled={i === p.items.length - 1}
-                        onClick={() => nudge(k, j, i, 1)}
+                        className="nedit__add"
+                        onClick={() => {
+                          pickFor.current = k;
+                          pick.current?.click();
+                        }}
                       >
-                        ›
+                        <Icon name="plus" />
+                        {p.items.length ? "사진 넣기" : "사진을 끌어다 놓거나 눌러서 넣기"}
                       </button>
-                      <button type="button" aria-label={`${mediaLabel(m, s.title)} 빼기`} onClick={() => remove(k, j, i)}>
-                        <Icon name="close" />
-                      </button>
-                    </div>
+                    )}
                   </div>
-                ))}
-                {j === 0 && (
-                  <button
-                    type="button"
-                    className="nedit__add"
-                    onClick={() => {
-                      pickFor.current = k;
-                      pick.current?.click();
-                    }}
-                  >
-                    <Icon name="plus" />
-                    {p.items.length ? "사진 넣기" : "사진을 끌어다 놓거나 눌러서 넣기"}
-                  </button>
-                )}
-              </div>
-            ),
-          )}
+                ),
+              )}
+            </div>
+          ))}
         </section>
       ))}
 

@@ -676,9 +676,25 @@ const toRel = (u) => {
   return b && typeof u === "string" && u.startsWith(b + "/") ? u.slice(b.length) : u;
 };
 const toAbs = (u) => (typeof u === "string" && u.startsWith("/") ? engineBase() + u : u);
+/** 고친 노트에도 예전 엔진이 두 구간에 겹쳐 넣은 슬라이드가 남아 있다. 가장 오래 띄운 구간 것 하나만 남긴다 */
+function oneSlideEach(n) {
+  const owner = new Map();
+  for (const s of n.sections || [])
+    for (const m of s.media || [])
+      if (m.kind === "slide") {
+        const dur = (m.endSec ?? 0) - (m.startSec ?? 0);
+        if (!owner.has(m.page) || dur > owner.get(m.page).dur) owner.set(m.page, { dur, m });
+      }
+  for (const s of n.sections || []) {
+    if (!s.media) continue;
+    s.media = s.media.filter((m) => m.kind !== "slide" || owner.get(m.page).m === m);
+    s.slides = (s.slides || []).filter((x) => s.media.some((m) => m.kind === "slide" && m.page === x.page));
+  }
+  return n;
+}
 async function editedNote(id) {
   try {
-    return { ...mapUrls(JSON.parse(await fs.readFile(await editFile(id), "utf8")), toAbs), edited: true };
+    return { ...oneSlideEach(mapUrls(JSON.parse(await fs.readFile(await editFile(id), "utf8")), toAbs)), edited: true };
   } catch {
     return null;
   }
@@ -704,6 +720,31 @@ ipcMain.handle("note:saveEdit", async (_e, id, note) => {
     const clean = mapUrls({ summaryMd: String(note.summaryMd || ""), figureMode: note.figureMode, sections: note.sections }, toRel);
     // 쓰다 꺼져도 반쯤 쓴 파일이 남지 않게 옆에 쓰고 바꿔 끼운다
     await fs.writeFile(f + ".tmp", JSON.stringify({ ...clean, editedAt: new Date().toISOString() }), "utf8");
+    await fs.rename(f + ".tmp", f);
+    return { ok: true };
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  }
+});
+// 소제목마다 사용자가 고른 녹음 시각. 노트와 따로 둬서 시각만 고쳐도 '내가 고친 노트'가 되지 않는다
+// 모양: { "<섹션 ord>": { "<소제목 글>": 초 } }
+const headTimesFile = async (id) => path.join(path.dirname(await editFile(id)), "head-times.json");
+ipcMain.handle("note:headTimes", async (_e, id) => {
+  try {
+    return JSON.parse(await fs.readFile(await headTimesFile(id), "utf8"));
+  } catch {
+    return {};
+  }
+});
+ipcMain.handle("note:setHeadTimes", async (_e, id, times) => {
+  try {
+    const clean = {};
+    for (const [ord, heads] of Object.entries(times || {}))
+      for (const [h, sec] of Object.entries(heads || {}))
+        if (Number.isFinite(Number(sec)) && Number(sec) >= 0) (clean[ord] ??= {})[String(h).slice(0, 300)] = Math.round(Number(sec));
+    const f = await headTimesFile(id);
+    await fs.mkdir(path.dirname(f), { recursive: true });
+    await fs.writeFile(f + ".tmp", JSON.stringify(clean), "utf8");
     await fs.rename(f + ".tmp", f);
     return { ok: true };
   } catch (err) {
@@ -740,9 +781,11 @@ ipcMain.handle("note:saveMd", async (e, id, name) => {
 // ---------- 노션으로 보내기 ----------
 /** 고친 노트 → 노션으로 보낼 글. 그림은 놓은 순서대로 slide:쪽, figure:구간, photo:순번 으로 가리킨다 */
 function slideAt(body, startSec, endSec, slideSec) {
-  const marks = [0];
-  for (const m of body.matchAll(/^###\s/gm)) if (m.index > 0) marks.push(m.index);
-  if (marks.length < 2 || !(endSec > startSec)) return 0;
+  // 소제목 줄 바로 다음(소제목 → 슬라이드 → 내용이 한 묶음으로 보이게)
+  const marks = [];
+  for (const m of body.matchAll(/^###\s[^\n]*\n?/gm)) marks.push(m.index + m[0].length);
+  if (!marks.length || !(endSec > startSec)) return 0;
+  if (!/^###\s/.test(body)) marks.unshift(0);
   const len = body.length || 1;
   let best = 0;
   let gap = Infinity;

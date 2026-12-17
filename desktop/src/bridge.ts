@@ -74,6 +74,7 @@ export type NoteMedia = (
   | { kind: "figure"; url: string }
   | { kind: "photo"; url: string; name?: string }
 ) & { at?: number };
+export type HeadTimes = Record<string, Record<string, number>>;
 export type Note = { summaryMd: string; figureMode: string; sections: NoteSection[]; edited?: boolean };
 type Failed = { error: string };
 
@@ -128,6 +129,9 @@ export type Desktop = {
   sendNotion: (id: string) => Promise<{ url?: string; images?: number; error?: string; connect?: boolean }>;
   saveNoteEdit: (id: string, note: Note) => Promise<{ ok?: boolean; error?: string }>;
   resetNoteEdit: (id: string) => Promise<{ ok?: boolean; error?: string }>;
+  /** 소제목마다 고른 녹음 시각: { 섹션 ord: { 소제목 글: 초 } } */
+  getHeadTimes: (id: string) => Promise<HeadTimes>;
+  setHeadTimes: (id: string, times: HeadTimes) => Promise<{ ok?: boolean; error?: string }>;
   getAsks: (courseId: string) => Promise<Asks>;
   ask: (courseId: string, question: string) => Promise<{ ok?: boolean; error?: string }>;
   clearAsks: (courseId: string) => Promise<void>;
@@ -433,6 +437,12 @@ const preview: Desktop = {
     return { ok: true };
   },
   async resetNoteEdit() {
+    return { ok: true };
+  },
+  async getHeadTimes() {
+    return {};
+  },
+  async setHeadTimes() {
     return { ok: true };
   },
   async getAsks(courseId) {

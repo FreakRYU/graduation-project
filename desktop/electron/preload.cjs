@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld("desktop", {
     return () => ipcRenderer.removeListener("asks:changed", fn);
   },
   resetNoteEdit: (id) => ipcRenderer.invoke("note:resetEdit", id),
+  getHeadTimes: (id) => ipcRenderer.invoke("note:headTimes", id),
+  setHeadTimes: (id, times) => ipcRenderer.invoke("note:setHeadTimes", id, times),
   revealFile: (p) => ipcRenderer.invoke("note:reveal", p),
   workerRestart: () => ipcRenderer.invoke("worker:restart"),
   onWorker: (cb) => {

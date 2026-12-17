@@ -105,6 +105,7 @@ _LATEX_CMD = re.compile(r"\\(uparrow|downarrow|leftarrow|rightarrow|Leftarrow|Ri
                         r"times|cdot|le|ge|leq|geq|neq|approx|infty|pi|alpha|beta|theta|lambda|mu|sigma|omega|"
                         r"sum|int|frac|sqrt|mathrm|text|subset|supset|in|to)\b")
 _INLINE_MATH = re.compile(r"(?<![\\$])\$(?!\s)([^$\n]{1,200}?)(?<!\s)\$(?!\d)")
+_ARROW_ONLY = re.compile(r"^\s*\\(uparrow|downarrow|leftarrow|rightarrow|Leftarrow|Rightarrow|leftrightarrow|to)\s*$")
 _BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
 _EDGE_PUNCT = "()[]\"'“”‘’「」『』<>"
 
@@ -155,8 +156,8 @@ def check_markdown(md: str, *, section_body: bool = False) -> list[str]:
         _check_line(n, line, errors, section_body, in_table=True)
     if in_code:
         errors.append(f"{fence_line}행: 코드 블록(```)이 닫히지 않음")
-    if any(l.strip() == "$$" for l in lines):
-        errors.append("LaTeX 블록 수식($$) 사용 금지: 일반 텍스트 기호로 쓸 것")
+    if sum(1 for l in lines if l.strip() == "$$") % 2:
+        errors.append("블록 수식($$)이 닫히지 않음")
     return errors
 
 
@@ -181,8 +182,12 @@ def _check_line(n: int, line: str, errors: list[str], section_body: bool, in_tab
         errors.append(f"{n}행: <br> 태그 금지. 표 안 구분은 ' / ' 로 한 줄에 쓸 것")
     elif _HTML.search(line):
         errors.append(f"{n}행: HTML 태그 사용 금지")
-    if _LATEX_CMD.search(line) or "$$" in line or _INLINE_MATH.search(line):
-        errors.append(f"{n}행: LaTeX 수식 금지. ↑ ← → ^2 같은 일반 기호로 쓸 것")
+    outside = _INLINE_MATH.sub("", line.replace("$$", ""))
+    if _LATEX_CMD.search(outside):
+        errors.append(f"{n}행: LaTeX 명령은 $…$ 안에만 쓸 것 (수식이 아니면 ↑ ← → 같은 일반 기호로)")
+    for m in _INLINE_MATH.finditer(line):
+        if _ARROW_ONLY.match(m.group(1)):
+            errors.append(f"{n}행: 화살표 하나는 수식 없이 → ← ↑ 기호로 쓸 것 ({m.group(0)})")
     for b in _BOLD.finditer(line):
         inner = b.group(1)
         if inner[0] in _EDGE_PUNCT or inner[-1] in _EDGE_PUNCT:
@@ -243,10 +248,10 @@ def autofix_markdown(md: str, *, section_body: bool = False) -> str:
                 continue
         line = re.sub(r"\s*<br\s*/?>\s*", " / ", line, flags=re.I)
         line = _HTML.sub("", line)
-        if line.strip() == "$$":
-            continue
-        line = _INLINE_MATH.sub(lambda m: _delatex(m.group(1)), line.replace("$$", ""))
-        line = _delatex(line) if _LATEX_CMD.search(line) else line
+        # 수식($…$)은 두고, 화살표 하나뿐인 수식과 $ 밖에 나온 LaTeX 명령만 일반 기호로 바꾼다
+        line = _INLINE_MATH.sub(lambda m: _delatex(m.group(1)) if _ARROW_ONLY.match(m.group(1)) else m.group(0), line)
+        parts = re.split(r"(\$\$|(?<![\\$])\$(?!\s)[^$\n]{1,200}?(?<!\s)\$(?!\d))", line)
+        line = "".join(p if p.startswith("$") else (_delatex(p) if _LATEX_CMD.search(p) else p) for p in parts)
         out.append(_fix_bold(line))
     text = "\n".join(out)
     if sum(1 for l in out if l.strip().startswith("```")) % 2:
@@ -257,12 +262,23 @@ def autofix_markdown(md: str, *, section_body: bool = False) -> str:
 _BLOCK_START = re.compile(r"^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|```|---\s*$|!\[)")
 
 
+# 문장으로 끝나는 줄: "~임/함/됨/음/다/요" 나 마침표·쌍점 (끝의 "(강조)" 는 떼고 본다)
+_SENTENCE_END = re.compile(r"([.:!?。]|[임함됨음다요])$")
+
+
+def _looks_like_title(s: str) -> bool:
+    core = re.sub(r"\s*\((강조|중요)\)\s*$", "", s).strip()
+    return 0 < len(core) <= 40 and "**" not in core and ":" not in core and not _SENTENCE_END.search(core)
+
+
 def bulletize(md: str) -> str:
     """글머리표 없이 쓴 줄글을 글머리표로 바꾼다 (규칙 7). 모델마다 줄글로 쓰는 섹션이 섞여
-    화면에서 줄이 한 문단으로 붙어 보이는 것을 막는다. 들여쓴 줄(목록 이어짐)·표·코드는 그대로 둔다."""
+    화면에서 줄이 한 문단으로 붙어 보이는 것을 막는다. 들여쓴 줄(목록 이어짐)·표·코드는 그대로 둔다.
+    "### " 를 빼먹은 소제목(짧고 문장으로 끝나지 않으며 뒤에 내용이 오는 줄)은 소제목으로 돌려 놓는다."""
     out: list[str] = []
     in_code = False
-    for line in md.splitlines():
+    lines = md.splitlines()
+    for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("```"):
             in_code = not in_code
@@ -270,6 +286,12 @@ def bulletize(md: str) -> str:
             continue
         if in_code or not s or line[:1] in (" ", "\t") or _BLOCK_START.match(s):
             out.append(line)
+            continue
+        has_body = any(l.strip() for l in lines[i + 1:])
+        if has_body and _looks_like_title(s):
+            if out and out[-1].strip():
+                out.append("")
+            out.append("### " + s)
             continue
         out.append("- " + s)
     return "\n".join(out)
@@ -335,3 +357,70 @@ def fix_is_better(before: str, after: str, errors_before: list[str], errors_afte
     if h3(after) < h3(before) or bold(after) < bold(before) // 2:
         return False
     return True
+
+
+# ------------------------------------------------------------ 수식 자동 변환 (확실한 경우만)
+
+# 대문자 한 글자 + 첨자(숫자 1~2자리 또는 i j k n m, 뒤에 ±1 이 붙을 수 있음). 앞뒤가 영문·숫자면 낱말의 일부다
+_VAR = re.compile(r"(?<![A-Za-z0-9_$\\{])([A-Z])_?(\d{1,2}|[ijknm])(?:([+-])(1))?(?![A-Za-z0-9_])")
+# {T1, T2, ..., Tn} 같은 집합
+_SET = re.compile(r"\{\s*([A-Z])_?(\d)\s*,\s*\1_?(\d)\s*,\s*(?:\.\.\.|…|⋯|\.{3})\s*,\s*\1_?([a-z]|\d{1,2})\s*\}")
+_PROTECT = re.compile(r"(`[^`\n]*`|\$\$|(?<![\\$])\$(?!\s)[^$\n]{1,200}?(?<!\s)\$(?!\d)|https?://\S+|!\[[^\]]*\]\([^)]*\))")
+
+
+def _sub(idx: str) -> str:
+    return idx if len(idx) == 1 else "{" + idx + "}"
+
+
+def mathify(md: str) -> str:
+    """첨자 변수와 집합을 LaTeX($…$)로 바꾼다. 어색한 변환을 막으려고 아주 확실한 경우만 바꾼다.
+
+    한 기호가 i·n 같은 문자 첨자(Ti, Tn, Ti+1)와 숫자 첨자(T0, T1)로 함께 쓰였거나 {T1, T2, ..., Tn} 집합으로 쓰였을 때만
+    그 기호를 변수로 보고 바꾼다. 번호로만 부르는 이름표(P0, R1), 약어(CPU), 숫자·시각은 그대로 둔다.
+    코드, 이미 쓴 수식, 링크 안은 건드리지 않는다.
+    """
+    lines = md.splitlines()
+    text_only = []
+    code = False
+    for line in lines:
+        if line.strip().startswith("```"):
+            code = not code
+            continue
+        if not code:
+            text_only.append(_PROTECT.sub(" ", line))
+    plain = "\n".join(text_only)
+    letters_idx: dict[str, set[str]] = {}
+    for m in _VAR.finditer(plain):
+        letters_idx.setdefault(m.group(1), set()).add("letter" if m.group(2).isalpha() else "digit")
+    family = {x for x, kinds in letters_idx.items() if kinds == {"letter", "digit"}}
+    family |= {m.group(1) for m in _SET.finditer(plain)}
+    if not family:
+        return md
+
+    def conv(seg: str) -> str:
+        seg = _SET.sub(lambda m: (f"$\\{{{m.group(1)}_{m.group(2)}, {m.group(1)}_{m.group(3)}, \\dots, "
+                                  f"{m.group(1)}_{_sub(m.group(4))}\\}}$") if m.group(1) in family else m.group(0), seg)
+
+        def var(m: re.Match) -> str:
+            x, idx, sign, one = m.groups()
+            if x not in family:
+                return m.group(0)
+            return f"${x}_{{{idx}{sign}{one}}}$" if sign else f"${x}_{_sub(idx)}$"
+
+        # 집합으로 바꾼 $…$ 안은 다시 건드리지 않는다
+        parts = _PROTECT.split(seg)
+        return "".join(p if i % 2 else _VAR.sub(var, p) for i, p in enumerate(parts))
+
+    out = []
+    code = False
+    for line in lines:
+        if line.strip().startswith("```"):
+            code = not code
+            out.append(line)
+            continue
+        if code:
+            out.append(line)
+            continue
+        parts = _PROTECT.split(line)
+        out.append("".join(p if i % 2 else conv(p) for i, p in enumerate(parts)))
+    return "\n".join(out)

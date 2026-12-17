@@ -1,14 +1,71 @@
 // 노트 보기와 고치기가 함께 쓰는 것들
 import DOMPurify from "dompurify";
-import { marked } from "marked";
+import katex from "katex";
+import { marked, type TokenizerAndRendererExtension } from "marked";
 import type { Note, NoteMedia, NoteSection } from "./bridge";
 
 marked.setOptions({ gfm: true, breaks: false });
 
+/* ---------- 수식: $…$ (글 속), $…$ (한 줄 전체) ----------
+ * KaTeX 의 MathML 출력만 쓴다(스타일 속성이 필요 없어 DOMPurify 를 그대로 통과한다).
+ * 원래 LaTeX 는 data-tex 에 남겨 고치기에서 다시 $…$ 로 돌린다.
+ * "$5 와 $10" 같은 돈 표기는 수식으로 보지 않는다: 여는 $ 뒤·닫는 $ 앞이 공백이면 안 되고 닫는 $ 뒤에 숫자가 오면 안 된다. */
+const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+export function mathHtml(tex: string, display: boolean) {
+  const out = katex.renderToString(tex, { output: "mathml", displayMode: display, throwOnError: false, strict: "ignore" });
+  const tag = display ? "div" : "span";
+  return `<${tag} class="nmath${display ? " nmath--block" : ""}" data-tex="${escAttr(tex)}" data-display="${display ? 1 : 0}">${out}</${tag}>`;
+}
+const mathBlock: TokenizerAndRendererExtension = {
+  name: "mathBlock",
+  level: "block",
+  start: (src) => src.match(/^\$\$/m)?.index,
+  tokenizer(src) {
+    const m = /^\$\$\n?([\s\S]+?)\n?\$\$(?:\n|$)/.exec(src);
+    if (m) return { type: "mathBlock", raw: m[0], text: m[1].trim() };
+  },
+  renderer: (t) => mathHtml(t.text, true),
+};
+const mathInline: TokenizerAndRendererExtension = {
+  name: "mathInline",
+  level: "inline",
+  start: (src) => src.indexOf("$") < 0 ? undefined : src.indexOf("$"),
+  tokenizer(src) {
+    const m = /^\$(?!\s)((?:\\.|[^$\n\\])+?)(?<!\s)\$(?!\d)/.exec(src);
+    if (m) return { type: "mathInline", raw: m[0], text: m[1] };
+  },
+  renderer: (t) => mathHtml(t.text, false),
+};
+marked.use({ extensions: [mathBlock, mathInline] });
+
+/** 줄 전체가 굵은 목록 줄에 is-bold 를 붙인다 (그 줄의 • · 1. 기호도 굵게 보이게). 하위 목록 글은 세지 않는다 */
+export function markBoldItems(root: ParentNode) {
+  for (const li of root.querySelectorAll("li")) {
+    let all = 0;
+    let bold = 0;
+    const walk = (n: Node, inBold: boolean) => {
+      if (n.nodeType === 3) {
+        const k = (n.textContent ?? "").replace(/\s+/g, "").length;
+        all += k;
+        if (inBold) bold += k;
+      } else if (n instanceof Element && n.tagName !== "UL" && n.tagName !== "OL")
+        n.childNodes.forEach((c) => walk(c, inBold || /^(STRONG|B)$/.test(n.tagName)));
+    };
+    li.childNodes.forEach((c) => walk(c, false));
+    li.classList.toggle("is-bold", all > 0 && bold === all);
+    if (!li.classList.length) li.removeAttribute("class");
+  }
+}
+
 /** LLM 이 쓴 마크다운 → 안전한 HTML (스크립트·이벤트 속성·외부 이미지 제거) */
 export function html(md: string) {
   const raw = marked.parse(md, { async: false }) as string;
-  return DOMPurify.sanitize(raw, { FORBID_TAGS: ["style", "img", "iframe", "form"], FORBID_ATTR: ["style"] });
+  const clean = DOMPurify.sanitize(raw, { FORBID_TAGS: ["style", "img", "iframe", "form"], FORBID_ATTR: ["style"] });
+  if (!clean.includes("<li")) return clean;
+  const t = document.createElement("template");
+  t.innerHTML = clean;
+  markBoldItems(t.content);
+  return t.innerHTML;
 }
 
 /** 섹션 본문 맨 앞의 "## [00:00 ~ 03:38] 제목" 줄은 화면 머리에서 따로 보여 주므로 뺀다. 본문 첫 ### 소제목은 남긴다 */
@@ -23,14 +80,16 @@ export const clock = (sec: number) => {
 };
 
 /**
- * 슬라이드를 놓을 자리(본문 글자 위치). 구간 안의 소제목(###) 앞자리 가운데, 글 길이로 어림한 시각이
+ * 슬라이드를 놓을 자리(본문 글자 위치). 구간 안의 소제목(###) 바로 아래 자리 가운데, 글 길이로 어림한 시각이
  * 슬라이드가 화면에 나온 시각과 가장 가까운 곳을 고른다. 노트는 강의 순서대로 쓰이므로 글 위치 ≈ 시간이다.
  * 소제목이 없으면 맨 앞.
  */
 export function slideAt(body: string, startSec: number, endSec: number, slideSec: number) {
-  const marks = [0];
-  for (const m of body.matchAll(/^###\s/gm)) if (m.index! > 0) marks.push(m.index!);
-  if (marks.length < 2 || !(endSec > startSec)) return 0;
+  // 소제목 줄 바로 다음(소제목 → 슬라이드 → 내용이 한 묶음으로 보이게)
+  const marks: number[] = [];
+  for (const m of body.matchAll(/^###\s[^\n]*\n?/gm)) marks.push(m.index! + m[0].length);
+  if (!marks.length || !(endSec > startSec)) return 0;
+  if (!/^###\s/.test(body)) marks.unshift(0);
   const len = body.length || 1;
   let best = 0;
   let gap = Infinity;
