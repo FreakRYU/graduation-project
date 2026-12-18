@@ -1,7 +1,7 @@
 {
   "name": "dasi-desktop",
   "private": true,
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "다시노트 Windows 앱",
   "main": "electron/main.cjs",
   "type": "module",

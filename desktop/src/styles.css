@@ -5814,7 +5814,7 @@ details.nsec--summary:not([open]) {
     padding-inline: clamp(24px, 3vw, 72px);
   }
   .nlayout.has-side {
-    grid-template-columns: clamp(190px, 15vw, 270px) minmax(0, 1fr) clamp(280px, 23vw, 380px);
+    grid-template-columns: clamp(200px, 16.5vw, 280px) minmax(0, 1fr) clamp(300px, 25vw, 400px);
     gap: clamp(20px, 1.6vw, 28px);
   }
 }

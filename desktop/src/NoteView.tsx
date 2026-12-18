@@ -286,22 +286,43 @@ function Zoom({ src, alt, onClose }: { src: string; alt: string; onClose: () => 
 
 type Line = { lineNo: number; startSec: number; text: string };
 
+/** 앱을 켠 직후 엔진이 켜지기 전에 연 노트는 받아쓴 글·슬라이드를 못 읽는다.
+ *  엔진이 막 준비되면 값이 1씩 늘어서, 이 값을 쓰는 곳이 다시 읽는다 */
+function useEngineEpoch() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let was: boolean | null = null;
+    desktop.workerStatus().then((s) => {
+      if (was === null) was = s.state === "ready";
+    });
+    return desktop.onWorker((s) => {
+      const ready = s.state === "ready";
+      if (ready && was === false) setN((x) => x + 1);
+      was = ready;
+    });
+  }, []);
+  return n;
+}
+
 /** 받아쓴 글. 샘플 노트에는 없다 */
-function useTranscript(id: string, skip: boolean) {
+function useTranscript(id: string, skip: boolean, epoch: number) {
   const [lines, setLines] = useState<Line[] | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
     if (skip) return;
     let alive = true;
-    desktop.getTranscript(id).then((r) => {
+    setErr("");
+    desktop.getTranscript(id).then(async (r) => {
       if (!alive) return;
-      if (Array.isArray(r)) setLines(r);
-      else setErr(r?.error || "받아쓴 글을 불러오지 못했어요.");
+      if (Array.isArray(r)) return setLines(r);
+      const st = await desktop.workerStatus().catch(() => null);
+      if (!alive) return;
+      setErr(st && st.state !== "ready" ? "노트 엔진을 켜는 중이에요. 켜지면 바로 보여 드려요." : r?.error || "받아쓴 글을 불러오지 못했어요.");
     });
     return () => {
       alive = false;
     };
-  }, [id, skip]);
+  }, [id, skip, epoch]);
   return { lines, err };
 }
 
@@ -726,19 +747,25 @@ export function NoteView({
     setSide(v);
     localStorage.setItem(SIDE_KEY, v ? "on" : "off");
   };
-  const script = useTranscript(lecture.id, !!lecture.sample);
+  const epoch = useEngineEpoch();
+  const script = useTranscript(lecture.id, !!lecture.sample, epoch);
 
+  // 엔진이 켜지면 다시 읽어 슬라이드 주소를 채운다 (고치는 중에는 건드리지 않는다)
   useEffect(() => {
+    if (epoch && editing) return;
     let alive = true;
     desktop.getNote(lecture.id).then((r) => {
       if (!alive) return;
-      if (r && "sections" in r) setNote(r);
-      else setErr(r?.error || "노트를 불러오지 못했어요.");
+      if (r && "sections" in r) {
+        setNote(r);
+        setErr("");
+      } else if (!epoch) setErr(r?.error || "노트를 불러오지 못했어요.");
     });
     return () => {
       alive = false;
     };
-  }, [lecture.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lecture.id, epoch]);
 
   // 지금 읽는 섹션을 목차에 표시
   useEffect(() => {
