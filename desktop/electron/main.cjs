@@ -1136,26 +1136,45 @@ function startUpdater() {
   check(); // 켜자마자 새 버전이 있는지 본다
   setInterval(check, 3 * 3600_000);
 }
-ipcMain.handle("update:get", () => ({ ...updateState, current: app.getVersion(), packaged: app.isPackaged }));
+// 업데이트하고 처음 켰는지: 지난번에 켰던 버전을 적어 두고 비교한다
+let updatedFrom = null;
+const versionSeen = (async () => {
+  if (!app.isPackaged) return;
+  const last = (await readJson("app-version.json", {})).version;
+  if (last && last !== app.getVersion()) updatedFrom = last;
+  if (last !== app.getVersion()) await writeJson("app-version.json", { version: app.getVersion() }).catch(() => {});
+})().catch(() => {});
+ipcMain.handle("update:get", async () => {
+  await versionSeen;
+  return { ...updateState, current: app.getVersion(), packaged: app.isPackaged, ...(updatedFrom ? { updatedFrom } : {}) };
+});
 ipcMain.handle("update:check", async () => {
   if (!updater) return { error: app.isPackaged ? "업데이트를 확인하지 못했어요." : "설치본에서만 업데이트를 확인해요." };
   await updater.checkForUpdates().catch(() => {});
   return { ok: true };
 });
-ipcMain.handle("update:install", () => {
+ipcMain.handle("update:install", async () => {
   if (!updater || updateState.state !== "ready") return { error: "받아 둔 새 버전이 없어요." };
-  // 조용히 설치하고 다시 켠다. 엔진(Postgres 등)은 before-quit 에서 먼저 멈춘다
-  setImmediate(() => updater.quitAndInstall(true, true));
+  // quitAndInstall 은 설치 파일부터 띄우고 앱을 끈다. 그때 엔진(파이썬·자바·Postgres)이 아직 돌면
+  // 설치 폴더의 파일을 잡고 있어 워커를 새로 풀어 넣지 못한다(→ "AI 워커를 찾지 못했어요"). 그래서 엔진을 먼저 끈다.
+  quitting = true;
+  await services?.stop().catch(() => {});
+  setImmediate(() => updater.quitAndInstall(true, true)); // 조용히 설치하고 다시 켠다
   return { ok: true };
 });
 
 let quitting = false;
 app.on("before-quit", (e) => {
-  if (quitting || !services) return;
-  // Postgres 를 깔끔하게 멈춘 뒤에 끈다
+  if (quitting) return;
+  // 받아 둔 새 버전이 있으면 끌 때 설치하고 다시 켠다
+  const upd = !!updater && updateState.state === "ready";
+  if (!services && !upd) return;
+  // Postgres 를 깔끔하게 멈춘 뒤에 끈다 (설치는 엔진이 다 꺼진 다음에)
   e.preventDefault();
   quitting = true;
-  services.stop().finally(() => app.quit());
+  (services ? services.stop() : Promise.resolve())
+    .catch(() => {})
+    .finally(() => (upd ? updater.quitAndInstall(true, true) : app.quit()));
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

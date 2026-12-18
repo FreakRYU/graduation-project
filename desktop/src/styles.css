@@ -5826,3 +5826,21 @@ details.nsec--summary:not([open]) {
     font-size: 14px;
   }
 }
+
+/* 위 막대: 지금 버전 (업데이트하고 처음 켰으면 잠깐 초록으로) */
+.title__ver {
+  align-self: center;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.title__ver.is-new {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+  font-weight: 600;
+}

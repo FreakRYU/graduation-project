@@ -110,6 +110,8 @@ export type Update = {
   /** 지금 버전 */
   current?: string;
   packaged?: boolean;
+  /** 이번에 켜기 직전 버전. 업데이트하고 처음 켰을 때만 있다 */
+  updatedFrom?: string;
 };
 
 export type Desktop = {
