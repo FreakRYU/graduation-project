@@ -5844,3 +5844,20 @@ details.nsec--summary:not([open]) {
   color: #22c55e;
   font-weight: 600;
 }
+
+/* 설정 왼쪽 아래: 라이선스 */
+.rail__lic {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.rail .rail__lic .ext {
+  min-height: 0;
+  height: auto;
+  width: auto;
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}

@@ -172,9 +172,15 @@ npm install
 npm run dev        # 소개 페이지 미리보기
 ```
 
+### 라이선스
+
+다시노트는 [GNU AGPL v3.0](LICENSE)으로 배포해요. PDF 처리에 쓰는 PyMuPDF가 AGPL-3.0이라 앱 전체도 같은 라이선스를 따라요. 고쳐서 배포하거나 서비스로 제공하면 바꾼 소스도 같은 라이선스로 공개해야 해요.
+
 ### 사용한 오픈소스
 
-Whisper · faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), freellmapi (MIT), Pretendard (OFL), Microsoft Fluent Emoji (MIT), LobeHub Icons (MIT). 각 로고는 해당 회사의 상표예요.
+주요 구성은 Whisper · faster-whisper (MIT), BGE-M3 (MIT), bge-reranker-v2-m3 (Apache-2.0), PyMuPDF (AGPL-3.0), Kiwi (Apache-2.0), LiteLLM (MIT), freellmapi (MIT), Electron (MIT), Spring Boot (Apache-2.0), PostgreSQL · pgvector (PostgreSQL License), Pretendard (OFL), Microsoft Fluent Emoji (MIT), LobeHub Icons (MIT)예요. 각 로고는 해당 회사의 상표예요.
+
+설치 파일에 함께 들어가는 오픈소스 전체(파이썬 패키지, 자바 라이브러리, Node 패키지)의 이름·버전·라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있어요. `cd desktop && npm run notices`로 다시 만들 수 있어요.
 
 <div align="center">
 <br>

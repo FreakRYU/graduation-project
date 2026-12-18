@@ -6,7 +6,7 @@ import { PcCheck, Welcome } from "./steps/Basics";
 import { Done } from "./steps/Done";
 import { Lms, Notion } from "./steps/Links";
 import { Stt } from "./steps/Stt";
-import { Shell } from "./ui";
+import { Ext, Shell } from "./ui";
 import Workspace, { finish } from "./Workspace";
 
 const heads: { title: string; lede: ReactNode }[] = [
@@ -148,6 +148,9 @@ export default function App() {
         </ol>
         <p className="rail__foot">
           중간에 꺼도 여기서 이어서 시작해요.
+          <span className="rail__lic">
+            AGPL-3.0 · <Ext href="https://github.com/FreakRYU/graduation-project/blob/main/THIRD_PARTY_NOTICES.md">오픈소스 라이선스</Ext>
+          </span>
           {isPreview && (
             <span className="preview">
               화면 미리보기 · 실제로 연결하지 않아요
